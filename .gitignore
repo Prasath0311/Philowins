@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Environment & local secrets (always exclude real .env files; commit .env.example only)
+.env
+.env.*
+!.env.example
+
+# Expo & build artifacts
+.expo/
+dist/
+dist-*/
+web-build/
+
+# Keys & signing certificates
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+
+# Logs, tests & OS files
+*.log
+coverage/
+.DS_Store
+Thumbs.db

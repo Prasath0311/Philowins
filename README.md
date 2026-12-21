@@ -1,0 +1,15 @@
+# Philowins Mobile + Backend Platform
+
+Multi-vendor eCommerce platform integrating React Native (Expo + TypeScript) and Node.js (Express + `mssql`) against Philowins' existing 4-database Microsoft SQL Server infrastructure (`LAPTOP-DMU6JRKC`), strictly preserving all existing database structures and business logic.
+
+## Repository Structure
+
+- `docs/` — Read-only SQL Server audit, stored procedure inventory, cross-database map, business module mapping, API specification, backend & mobile architectures, and missing-information register.
+- `philowins-backend/` — Modular Node.js + Express REST API integrating the 4 existing SQL Server databases (`__________01Philowins`, `__________02PhilowinsCart`, `__________03PhilowinsLogger`, `__________04PhilowinsElectronics`).
+- `philowins-mobile/` — React Native (Expo + TypeScript) mobile and tablet application supporting Buyer and Seller portals with Philowins charcoal/gold storefront, product detail, cart, checkout, and order tracking.
+
+## Strict Database Protection Notice
+
+- **Zero DDL / Schema Modifications:** No tables, columns, primary keys, indexes, constraints, or stored procedures were created or altered.
+- **`PhilowinsDB` (DB ID 5)** is completely empty and is NOT used by any module.
+- Website source code was not provided; external dependencies (OTP SMS/email provider, online payment gateway webhook/session keys, shipping charge matrix, and curated homepage banners) are cleanly isolated behind environment-driven adapters and configuration.

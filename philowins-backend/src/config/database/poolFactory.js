@@ -1,0 +1,75 @@
+const env = require('../env');
+
+function buildPoolConfig(databaseName) {
+  if (env.db.authType === 'windows' && !env.db.user && !env.db.password) {
+    // True Windows Integrated Authentication (SSPI) via msnodesqlv8 / ODBC
+    const serverTarget = env.db.instanceName
+      ? `${env.db.server}\\${env.db.instanceName}`
+      : env.db.server;
+    const encryptFlag = env.db.encrypt ? 'yes' : 'no';
+    const trustFlag = env.db.trustServerCertificate ? 'yes' : 'no';
+
+    return {
+      driver: 'msnodesqlv8',
+      connectionString:
+        `Driver={${env.db.odbcDriver}};` +
+        `Server=${serverTarget};` +
+        `Database=${databaseName};` +
+        `Trusted_Connection=yes;` +
+        `Encrypt=${encryptFlag};` +
+        `TrustServerCertificate=${trustFlag};`,
+      pool: {
+        max: env.db.poolMax,
+        min: env.db.poolMin,
+        idleTimeoutMillis: 30000,
+      },
+      options: {
+        trustedConnection: true,
+        trustServerCertificate: env.db.trustServerCertificate,
+      },
+    };
+  }
+
+  // Standard Tedious driver (SQL Auth OR Windows NTLM with explicit domain/user/password)
+  const config = {
+    server: env.db.server,
+    port: env.db.port,
+    database: databaseName,
+    user: env.db.user,
+    password: env.db.password,
+    requestTimeout: env.db.requestTimeout,
+    pool: {
+      max: env.db.poolMax,
+      min: env.db.poolMin,
+      idleTimeoutMillis: 30000,
+    },
+    options: {
+      encrypt: env.db.encrypt,
+      trustServerCertificate: env.db.trustServerCertificate,
+      enableArithAbort: true,
+      ...(env.db.instanceName ? { instanceName: env.db.instanceName } : {}),
+    },
+  };
+
+  if (env.db.authType === 'windows' && env.db.domain) {
+    config.authentication = {
+      type: 'ntlm',
+      options: {
+        domain: env.db.domain,
+        userName: env.db.user,
+        password: env.db.password,
+      },
+    };
+  }
+
+  return config;
+}
+
+function getSqlDriver() {
+  if (env.db.authType === 'windows' && !env.db.user && !env.db.password) {
+    return require('mssql/msnodesqlv8');
+  }
+  return require('mssql');
+}
+
+module.exports = { buildPoolConfig, getSqlDriver };
