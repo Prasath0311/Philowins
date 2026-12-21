@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { ComponentRef, useRef, useState } from 'react';
 import {
+  FlatList,
   NativeScrollEvent,
   NativeSyntheticEvent,
   ScrollView,
@@ -25,50 +26,57 @@ import type {
   TrustBadge,
 } from '../../types/api.types';
 
-export const HeroBannerCarousel: React.FC<{
+export const HeroAndPromoShowcase: React.FC<{
   slides: HeroSlide[];
-  onPressSlide: (segment: CatalogSegment) => void;
-}> = ({ slides, onPressSlide }) => {
+  strips: PromoStrip[];
+  onPressSegment: (segment: CatalogSegment) => void;
+}> = React.memo(({ slides, strips, onPressSegment }) => {
   const { contentWidth, isTablet } = useResponsiveLayout();
+  const scrollerRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  const slideWidth = Math.max(contentWidth - SPACING.md * 2, 260);
+
+  const heroWidth = isTablet
+    ? Math.max(Math.round((contentWidth - SPACING.md * 2 - 12) * 0.65), 360)
+    : Math.max(contentWidth - SPACING.md * 2, 260);
 
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const x = e.nativeEvent.contentOffset.x;
-    const idx = Math.round(x / (slideWidth + SPACING.md));
+    const idx = Math.round(e.nativeEvent.contentOffset.x / heroWidth);
     if (idx >= 0 && idx < slides.length) setActiveIndex(idx);
   };
 
-  return (
-    <View style={styles.heroWrap}>
+  const stepSlide = (delta: number) => {
+    if (!slides.length) return;
+    const next = (activeIndex + delta + slides.length) % slides.length;
+    setActiveIndex(next);
+    scrollerRef.current?.scrollTo({ x: next * heroWidth, animated: true });
+  };
+
+  const heroBox = (
+    <View style={[styles.heroOuter, { width: heroWidth }]}>
       <ScrollView
+        ref={scrollerRef}
         horizontal
         pagingEnabled
         showsHorizontalScrollIndicator={false}
         onMomentumScrollEnd={handleScroll}
-        snapToInterval={slideWidth + SPACING.md}
+        snapToInterval={heroWidth}
         decelerationRate="fast"
-        contentContainerStyle={styles.heroScroller}
       >
         {slides.map((slide, idx) => (
           <TouchableOpacity
             key={slide.id}
-            activeOpacity={0.92}
-            onPress={() => onPressSlide(slide.targetSegment)}
+            activeOpacity={0.93}
+            onPress={() => onPressSegment(slide.targetSegment)}
             style={[
               styles.heroCard,
               {
-                width: slideWidth,
-                backgroundColor: slide.backgroundColor || '#EDE7F6',
-                minHeight: isTablet ? 210 : 162,
+                width: heroWidth,
+                backgroundColor: slide.backgroundColor || '#EFEAFD',
+                height: isTablet ? 276 : 168,
               },
             ]}
           >
             <View style={styles.heroLeft}>
-              <View style={styles.heroEyebrow}>
-                <Ionicons name="sparkles" size={12} color="#7C3AED" />
-                <Text style={styles.heroEyebrowText}>PHILOWINS FEATURED</Text>
-              </View>
               <Text style={[styles.heroTitle, isTablet && styles.heroTitleTablet]}>
                 {slide.title}
               </Text>
@@ -90,7 +98,7 @@ export const HeroBannerCarousel: React.FC<{
                 <View style={[styles.heroInnerCircle, isTablet && styles.heroInnerCircleTablet]}>
                   <Ionicons
                     name={idx === 1 ? 'headset' : idx === 2 ? 'shirt' : 'bag-handle'}
-                    size={isTablet ? 52 : 38}
+                    size={isTablet ? 56 : 36}
                     color="#7C3AED"
                   />
                 </View>
@@ -100,41 +108,52 @@ export const HeroBannerCarousel: React.FC<{
         ))}
       </ScrollView>
 
+      {isTablet && slides.length > 1 && (
+        <>
+          <TouchableOpacity
+            onPress={() => stepSlide(-1)}
+            style={[styles.heroArrow, styles.heroArrowLeft]}
+            accessibilityLabel="Previous banner"
+          >
+            <Ionicons name="chevron-back" size={18} color="#4B5563" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => stepSlide(1)}
+            style={[styles.heroArrow, styles.heroArrowRight]}
+            accessibilityLabel="Next banner"
+          >
+            <Ionicons name="chevron-forward" size={18} color="#4B5563" />
+          </TouchableOpacity>
+        </>
+      )}
+
       {slides.length > 1 && (
         <View style={styles.heroDots}>
           {slides.map((s, i) => (
-            <View
-              key={s.id}
-              style={[styles.heroDot, i === activeIndex && styles.heroDotActive]}
-            />
+            <View key={s.id} style={[styles.heroDot, i === activeIndex && styles.heroDotActive]} />
           ))}
         </View>
       )}
     </View>
   );
-};
 
-export const PromoBannerStrip: React.FC<{
-  strips: PromoStrip[];
-  onPressStrip: (segment: CatalogSegment) => void;
-}> = ({ strips, onPressStrip }) => {
-  const { isTablet } = useResponsiveLayout();
-
-  return (
-    <View style={[styles.stripGroup, isTablet && styles.stripGroupTablet]}>
+  const promoStack = (
+    <View style={[styles.stripGroup, isTablet && styles.stripGroupSide]}>
       {strips.map((strip) => (
         <TouchableOpacity
           key={strip.id}
-          onPress={() => onPressStrip(strip.targetSegment)}
+          onPress={() => onPressSegment(strip.targetSegment)}
           style={[
             styles.promoStrip,
             { backgroundColor: strip.stripBg || '#F4F1EA' },
-            isTablet && styles.promoStripTablet,
+            isTablet && styles.promoStripSide,
           ]}
           activeOpacity={0.86}
         >
           <View style={styles.promoLeft}>
-            <Text style={styles.promoTitle}>{strip.title}</Text>
+            <Text style={styles.promoTitle} numberOfLines={1}>
+              {strip.title}
+            </Text>
             <View style={styles.promoBottomRow}>
               <Text style={styles.promoHighlight}>{strip.highlight}</Text>
               <View style={[styles.promoPill, { backgroundColor: strip.badgeBg || COLORS.navyPill }]}>
@@ -151,7 +170,7 @@ export const PromoBannerStrip: React.FC<{
                     ? 'shirt-outline'
                     : 'happy-outline'
               }
-              size={22}
+              size={20}
               color={strip.badgeBg || COLORS.navyPill}
             />
           </View>
@@ -159,18 +178,41 @@ export const PromoBannerStrip: React.FC<{
       ))}
     </View>
   );
-};
+
+  if (isTablet) {
+    return (
+      <View style={styles.tabletHeroRow}>
+        {heroBox}
+        {promoStack}
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.mobileHeroWrap}>
+      {heroBox}
+      {promoStack}
+    </View>
+  );
+});
 
 export const GoldenBento2x2Card: React.FC<{
   section: BentoSection;
   onPressProduct: (categoryId: string) => void;
   onPressExplore: (segment: CatalogSegment) => void;
-  inGrid?: boolean;
-}> = ({ section, onPressProduct, onPressExplore, inGrid = false }) => {
+  columnsPerRow?: 1 | 2 | 4;
+}> = React.memo(({ section, onPressProduct, onPressExplore, columnsPerRow = 1 }) => {
+  const widthStyle =
+    columnsPerRow === 4
+      ? styles.goldenCardQuarter
+      : columnsPerRow === 2
+        ? styles.goldenCardHalf
+        : undefined;
+
   return (
     <LinearGradient
       colors={[COLORS.goldGradientTop, COLORS.goldGradientMid, COLORS.goldGradientBottom]}
-      style={[styles.goldenContainer, inGrid && styles.goldenGridCard]}
+      style={[styles.goldenContainer, widthStyle]}
     >
       <View style={styles.sectionHeaderRow}>
         <Text style={styles.sectionTitle} numberOfLines={1}>
@@ -192,7 +234,14 @@ export const GoldenBento2x2Card: React.FC<{
             <View style={styles.bentoBeigePill}>
               <Text style={styles.bentoBeigeText}>{item.dealLabel}</Text>
             </View>
-            <SmartProductImage uri={item.imageUrl} style={styles.bentoImage} resizeMode="contain" />
+            <SmartProductImage
+              uri={item.imageUrl}
+              style={[
+                styles.bentoImage,
+                columnsPerRow === 4 && styles.bentoImageCompact,
+              ]}
+              resizeMode="contain"
+            />
             <Text style={styles.bentoLabel} numberOfLines={1}>
               {item.productName || item.categoryName}
             </Text>
@@ -201,17 +250,16 @@ export const GoldenBento2x2Card: React.FC<{
       </View>
     </LinearGradient>
   );
-};
+});
 
 export const BalancedElectronicsSection: React.FC<{
   section: CarouselSection;
   onPressProduct: (categoryId: string) => void;
   onPressExplore: (segment: CatalogSegment) => void;
-}> = ({ section, onPressProduct, onPressExplore }) => {
+}> = React.memo(({ section, onPressProduct, onPressExplore }) => {
   const { isTablet } = useResponsiveLayout();
   if (!section.items.length) return null;
 
-  // Balanced even count (4 cards -> 2x2 on mobile, 4-across row on tablet; zero orphan slot)
   const balancedItems = section.items.slice(0, section.items.length >= 4 ? 4 : 2);
 
   return (
@@ -252,13 +300,13 @@ export const BalancedElectronicsSection: React.FC<{
       </View>
     </LinearGradient>
   );
-};
+});
 
 export const GoldProductCarouselSection: React.FC<{
   section: CarouselSection;
   onPressProduct: (categoryId: string) => void;
   onPressExplore: (segment: CatalogSegment) => void;
-}> = ({ section, onPressProduct, onPressExplore }) => {
+}> = React.memo(({ section, onPressProduct, onPressExplore }) => {
   const { isTablet } = useResponsiveLayout();
   if (!section.items.length) return null;
   const cardWidth = isTablet ? 186 : 156;
@@ -275,16 +323,19 @@ export const GoldProductCarouselSection: React.FC<{
         </TouchableOpacity>
       </View>
 
-      <ScrollView
+      <FlatList
         horizontal
+        data={section.items}
+        keyExtractor={(item) => item.categoryId}
         showsHorizontalScrollIndicator={false}
+        initialNumToRender={3}
+        maxToRenderPerBatch={3}
+        windowSize={3}
         snapToInterval={cardWidth + 10}
         decelerationRate="fast"
         contentContainerStyle={styles.carouselContent}
-      >
-        {section.items.map((item) => (
+        renderItem={({ item }) => (
           <TouchableOpacity
-            key={item.categoryId}
             onPress={() => onPressProduct(item.categoryId)}
             style={[styles.carouselCard, { width: cardWidth }]}
             activeOpacity={0.88}
@@ -305,29 +356,32 @@ export const GoldProductCarouselSection: React.FC<{
               />
             </View>
           </TouchableOpacity>
-        ))}
-      </ScrollView>
+        )}
+      />
     </LinearGradient>
   );
-};
+});
 
 export const BrowseActivityStrip: React.FC<{
   items: ProductCardItem[];
   onPressProduct: (categoryId: string) => void;
-}> = ({ items, onPressProduct }) => {
+}> = React.memo(({ items, onPressProduct }) => {
   if (!items.length) return null;
 
   return (
     <View style={styles.whiteSectionCard}>
       <Text style={styles.sectionTitle}>Based on your browsing activity</Text>
-      <ScrollView
+      <FlatList
         horizontal
+        data={items}
+        keyExtractor={(item) => item.categoryId}
         showsHorizontalScrollIndicator={false}
+        initialNumToRender={3}
+        maxToRenderPerBatch={3}
+        windowSize={3}
         contentContainerStyle={[styles.carouselContent, { paddingTop: 10 }]}
-      >
-        {items.map((item) => (
+        renderItem={({ item }) => (
           <TouchableOpacity
-            key={item.categoryId}
             onPress={() => onPressProduct(item.categoryId)}
             style={styles.historyCard}
             activeOpacity={0.88}
@@ -338,11 +392,11 @@ export const BrowseActivityStrip: React.FC<{
             </Text>
             <PriceBlock finalPrice={item.finalPrice} mrpPrice={item.price} compact />
           </TouchableOpacity>
-        ))}
-      </ScrollView>
+        )}
+      />
     </View>
   );
-};
+});
 
 const TRUST_PASTEL_BG: Record<string, string> = {
   secure: '#DCFCE7',
@@ -351,7 +405,7 @@ const TRUST_PASTEL_BG: Record<string, string> = {
   support: '#EDE9FE',
 };
 
-export const TrustAssurancesGrid: React.FC<{ badges: TrustBadge[] }> = ({ badges }) => {
+export const TrustAssurancesGrid: React.FC<{ badges: TrustBadge[] }> = React.memo(({ badges }) => {
   const { isTablet } = useResponsiveLayout();
 
   return (
@@ -380,16 +434,16 @@ export const TrustAssurancesGrid: React.FC<{ badges: TrustBadge[] }> = ({ badges
       </View>
     </View>
   );
-};
+});
 
 export const StoreFooterBar: React.FC<{
   onNavigateSegment: (segment: CatalogSegment) => void;
   onNavigateAccount: () => void;
-}> = ({ onNavigateSegment, onNavigateAccount }) => (
+}> = React.memo(({ onNavigateSegment, onNavigateAccount }) => (
   <View style={styles.footerBar}>
     <PhilowinsBrand compact />
     <Text style={styles.footerTagline}>
-      Fashion, Kids & Smart Electronics · Multi-Vendor Storefront
+      Fashion, Kids & Smart Electronics · Customer Shopping App
     </Text>
     <View style={styles.footerLinks}>
       <TouchableOpacity onPress={() => onNavigateSegment('womens')}>
@@ -406,15 +460,25 @@ export const StoreFooterBar: React.FC<{
       </TouchableOpacity>
     </View>
   </View>
-);
+));
 
 const styles = StyleSheet.create({
-  heroWrap: {
+  mobileHeroWrap: {
     marginTop: SPACING.md,
-  },
-  heroScroller: {
     paddingHorizontal: SPACING.md,
     gap: SPACING.md,
+  },
+  tabletHeroRow: {
+    marginTop: SPACING.md,
+    paddingHorizontal: SPACING.md,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 12,
+  },
+  heroOuter: {
+    position: 'relative',
+    borderRadius: RADIUS.lg,
+    overflow: 'hidden',
   },
   heroCard: {
     borderRadius: RADIUS.lg,
@@ -429,61 +493,49 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingRight: SPACING.md,
   },
-  heroEyebrow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginBottom: 4,
-  },
-  heroEyebrowText: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    color: '#6D28D9',
-  },
   heroTitle: {
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: '900',
     color: '#1F2430',
-    lineHeight: 25,
+    lineHeight: 24,
   },
   heroTitleTablet: {
-    fontSize: 26,
-    lineHeight: 32,
+    fontSize: 27,
+    lineHeight: 33,
   },
   heroSubtitle: {
-    fontSize: 12.5,
+    fontSize: 12,
     color: '#4B5563',
     marginTop: 5,
   },
   heroSubtitleTablet: {
-    fontSize: 14,
+    fontSize: 13.5,
   },
   heroCta: {
     alignSelf: 'flex-start',
     marginTop: SPACING.md,
     paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: RADIUS.pill,
+    paddingVertical: 9,
+    borderRadius: 6,
   },
   heroCtaText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '900',
-    color: COLORS.textPrimary,
-    letterSpacing: 0.4,
+    color: COLORS.textInverse,
+    letterSpacing: 0.5,
   },
   heroVisualCol: {
     alignItems: 'center',
     justifyContent: 'center',
   },
   heroVisualColTablet: {
-    paddingRight: 12,
+    paddingRight: 10,
   },
   heroOuterRing: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: 'rgba(124, 58, 237, 0.12)',
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    backgroundColor: 'rgba(124, 58, 237, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -493,29 +545,44 @@ const styles = StyleSheet.create({
     borderRadius: 66,
   },
   heroInnerCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 66,
+    height: 66,
+    borderRadius: 33,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
   heroInnerCircleTablet: {
-    width: 98,
-    height: 98,
-    borderRadius: 49,
+    width: 96,
+    height: 96,
+    borderRadius: 48,
   },
+  heroArrow: {
+    position: 'absolute',
+    top: '44%',
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.86)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroArrowLeft: { left: 8 },
+  heroArrowRight: { right: 8 },
   heroDots: {
+    position: 'absolute',
+    bottom: 10,
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 6,
-    marginTop: 8,
   },
   heroDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#D1D5DB',
+    backgroundColor: 'rgba(107, 114, 128, 0.35)',
   },
   heroDotActive: {
     width: 18,
@@ -523,33 +590,33 @@ const styles = StyleSheet.create({
   },
 
   stripGroup: {
-    paddingHorizontal: SPACING.md,
-    marginTop: SPACING.md,
     gap: SPACING.sm,
   },
-  stripGroupTablet: {
-    flexDirection: 'row',
-    gap: 10,
+  stripGroupSide: {
+    flex: 1,
+    justifyContent: 'space-between',
+    gap: 8,
   },
   promoStrip: {
     borderRadius: RADIUS.md,
     paddingHorizontal: SPACING.md,
-    paddingVertical: 12,
+    paddingVertical: 11,
     borderWidth: 1,
     borderColor: COLORS.border,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 8,
   },
-  promoStripTablet: {
+  promoStripSide: {
     flex: 1,
+    paddingVertical: 8,
   },
   promoLeft: {
     flex: 1,
   },
   promoTitle: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
@@ -557,29 +624,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginTop: 6,
+    marginTop: 5,
     flexWrap: 'wrap',
   },
   promoHighlight: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '900',
     color: COLORS.dealRed,
   },
   promoPill: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: 5,
   },
   promoPillText: {
     color: COLORS.textInverse,
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: '800',
   },
   promoIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.85)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.88)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -592,10 +659,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.goldBorder,
   },
-  goldenGridCard: {
+  goldenCardHalf: {
     marginHorizontal: 0,
     marginTop: 0,
     width: '49%',
+  },
+  goldenCardQuarter: {
+    marginHorizontal: 0,
+    marginTop: 0,
+    width: '24%',
+    padding: 10,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -606,12 +679,12 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     flex: 1,
-    fontSize: 16.5,
+    fontSize: 15.5,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
   seeMoreLink: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '700',
     color: '#1F2937',
     textDecorationLine: 'underline',
@@ -620,35 +693,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 8,
   },
   bentoTile: {
     width: '48.2%',
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.md,
-    padding: 8,
+    padding: 7,
     alignItems: 'center',
   },
   bentoBeigePill: {
     alignSelf: 'flex-start',
     backgroundColor: COLORS.bentoBeigeBg,
-    paddingHorizontal: 7,
+    paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 5,
   },
   bentoBeigeText: {
     color: COLORS.bentoBeigeText,
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '800',
   },
   bentoImage: {
     width: '100%',
-    height: 112,
+    height: 108,
     marginTop: 4,
   },
+  bentoImageCompact: {
+    height: 82,
+  },
   bentoLabel: {
-    marginTop: 6,
-    fontSize: 12.5,
+    marginTop: 5,
+    fontSize: 12,
     fontWeight: '600',
     color: COLORS.textPrimary,
   },
@@ -664,7 +740,7 @@ const styles = StyleSheet.create({
   },
   elecImage: {
     width: '100%',
-    height: 122,
+    height: 120,
     marginVertical: 6,
   },
   coralDealPill: {
@@ -684,7 +760,7 @@ const styles = StyleSheet.create({
     paddingRight: 4,
   },
   carouselCard: {
-    height: 252,
+    height: 248,
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.md,
     padding: 10,
@@ -692,7 +768,7 @@ const styles = StyleSheet.create({
   },
   carouselImage: {
     width: '100%',
-    height: 132,
+    height: 128,
   },
   carouselTitle: {
     fontSize: 12.5,

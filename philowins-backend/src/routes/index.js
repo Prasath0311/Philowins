@@ -33,7 +33,9 @@ router.get('/meta/capabilities', (_req, res) => {
       superAdminSupported: false,
       wishlistSupported: false,
       limitations: {
-        addressEditDeleteSetDefault: false,
+        addressUpdate: false,
+        addressDeleteSupported: true,
+        addressSingleDefaultSupported: true,
         cartQuantityDecrementOrExactSet: false,
         reviewSubmitNonIntegerIds: false,
         sellerProductEditOrDeactivate: false,

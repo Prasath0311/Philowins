@@ -1,13 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
+  Platform,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { apiClient } from '../../api/client';
 import { productsApi } from '../../api/endpoints';
 import { MobileHeader } from '../../components/common/MobileHeader';
 import {
@@ -15,8 +17,7 @@ import {
   BrowseActivityStrip,
   GoldenBento2x2Card,
   GoldProductCarouselSection,
-  HeroBannerCarousel,
-  PromoBannerStrip,
+  HeroAndPromoShowcase,
   StoreFooterBar,
   TrustAssurancesGrid,
 } from '../../components/home/HomeSections';
@@ -24,7 +25,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, SPACING } from '../../theme/tokens';
-import type { CatalogSegment, HomeFeedResponse } from '../../types/api.types';
+import type { CatalogSegment, HomeFeedResponse, ProductCardItem } from '../../types/api.types';
 
 interface HomeScreenProps {
   onNavigateProduct: (categoryId: string) => void;
@@ -33,6 +34,14 @@ interface HomeScreenProps {
   onNavigateCart: () => void;
   onNavigateAccount: () => void;
 }
+
+type LazyHomeItem =
+  | { key: string; kind: 'bento_single'; index: number }
+  | { key: string; kind: 'electronics' }
+  | { key: string; kind: 'carousel'; index: number }
+  | { key: string; kind: 'history' }
+  | { key: string; kind: 'trust' }
+  | { key: string; kind: 'footer' };
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNavigateProduct,
@@ -43,8 +52,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const { user } = useAuth();
   const { itemCount } = useCart();
-  const { isTablet } = useResponsiveLayout();
+  const { bentoPerRow } = useResponsiveLayout();
   const [homeData, setHomeData] = useState<HomeFeedResponse | null>(null);
+  const [browseHistory, setBrowseHistory] = useState<ProductCardItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +78,143 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   useEffect(() => {
     void loadData(false);
   }, [loadData]);
+
+  // Load browse history lazily without delaying first home paint
+  useEffect(() => {
+    if (!user || user.role !== 'customer') {
+      setBrowseHistory([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      apiClient
+        .get('/products/browse-history')
+        .then((res) => {
+          if (active) setBrowseHistory(res.data?.data?.items || []);
+        })
+        .catch(() => undefined);
+    }, 500);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [user]);
+
+  const lazySections = useMemo<LazyHomeItem[]>(() => {
+    if (!homeData) return [];
+    const list: LazyHomeItem[] = [];
+
+    if (bentoPerRow === 1) {
+      // On phone, render remaining bentos (2 & 3) lazily below fold
+      homeData.bentoSections.slice(2).forEach((b, idx) => {
+        list.push({ key: b.id, kind: 'bento_single', index: idx + 2 });
+      });
+    }
+
+    if (homeData.electronicsShowcase?.items?.length) {
+      list.push({ key: 'elec', kind: 'electronics' });
+    }
+    homeData.carousels.forEach((c, idx) => {
+      list.push({ key: c.id, kind: 'carousel', index: idx });
+    });
+    if (browseHistory.length > 0) {
+      list.push({ key: 'history', kind: 'history' });
+    }
+    list.push({ key: 'trust', kind: 'trust' });
+    list.push({ key: 'footer', kind: 'footer' });
+    return list;
+  }, [homeData, bentoPerRow, browseHistory.length]);
+
+  const listHeader = useMemo(() => {
+    if (!homeData) return undefined;
+    const aboveFoldBentos =
+      bentoPerRow === 1 ? homeData.bentoSections.slice(0, 2) : homeData.bentoSections;
+
+    return (
+      <View>
+        <HeroAndPromoShowcase
+          slides={homeData.heroSlides}
+          strips={homeData.promoStrips}
+          onPressSegment={onNavigateSegment}
+        />
+
+        {bentoPerRow > 1 ? (
+          <View style={styles.bentoMultiGrid}>
+            {aboveFoldBentos.map((bento) => (
+              <GoldenBento2x2Card
+                key={bento.id}
+                section={bento}
+                columnsPerRow={bentoPerRow === 4 ? 4 : 2}
+                onPressProduct={onNavigateProduct}
+                onPressExplore={onNavigateSegment}
+              />
+            ))}
+          </View>
+        ) : (
+          aboveFoldBentos.map((bento) => (
+            <GoldenBento2x2Card
+              key={bento.id}
+              section={bento}
+              columnsPerRow={1}
+              onPressProduct={onNavigateProduct}
+              onPressExplore={onNavigateSegment}
+            />
+          ))
+        )}
+      </View>
+    );
+  }, [homeData, bentoPerRow, onNavigateProduct, onNavigateSegment]);
+
+  const renderLazySection = useCallback(
+    ({ item }: { item: LazyHomeItem }) => {
+      if (!homeData) return null;
+      switch (item.kind) {
+        case 'bento_single': {
+          const bento = homeData.bentoSections[item.index];
+          return bento ? (
+            <GoldenBento2x2Card
+              section={bento}
+              columnsPerRow={1}
+              onPressProduct={onNavigateProduct}
+              onPressExplore={onNavigateSegment}
+            />
+          ) : null;
+        }
+        case 'electronics':
+          return (
+            <BalancedElectronicsSection
+              section={homeData.electronicsShowcase}
+              onPressProduct={onNavigateProduct}
+              onPressExplore={onNavigateSegment}
+            />
+          );
+        case 'carousel': {
+          const car = homeData.carousels[item.index];
+          return car ? (
+            <GoldProductCarouselSection
+              section={car}
+              onPressProduct={onNavigateProduct}
+              onPressExplore={onNavigateSegment}
+            />
+          ) : null;
+        }
+        case 'history':
+          return (
+            <BrowseActivityStrip items={browseHistory} onPressProduct={onNavigateProduct} />
+          );
+        case 'trust':
+          return <TrustAssurancesGrid badges={homeData.trustBadges} />;
+        case 'footer':
+          return (
+            <StoreFooterBar
+              onNavigateSegment={onNavigateSegment}
+              onNavigateAccount={onNavigateAccount}
+            />
+          );
+      }
+    },
+    [homeData, browseHistory, onNavigateProduct, onNavigateSegment, onNavigateAccount]
+  );
 
   return (
     <View style={styles.root}>
@@ -94,66 +241,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </TouchableOpacity>
         </View>
       ) : homeData ? (
-        <ScrollView
+        <FlatList
+          data={lazySections}
+          keyExtractor={(item) => item.key}
+          ListHeaderComponent={listHeader}
+          renderItem={renderLazySection}
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          windowSize={4}
+          removeClippedSubviews={Platform.OS === 'android'}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={() => void loadData(true)} />
           }
           contentContainerStyle={styles.scrollContent}
-        >
-          <HeroBannerCarousel slides={homeData.heroSlides} onPressSlide={onNavigateSegment} />
-
-          <PromoBannerStrip strips={homeData.promoStrips} onPressStrip={onNavigateSegment} />
-
-          {isTablet ? (
-            <View style={styles.bentoTabletGrid}>
-              {homeData.bentoSections.map((bento) => (
-                <GoldenBento2x2Card
-                  key={bento.id}
-                  section={bento}
-                  inGrid
-                  onPressProduct={onNavigateProduct}
-                  onPressExplore={onNavigateSegment}
-                />
-              ))}
-            </View>
-          ) : (
-            homeData.bentoSections.map((bento) => (
-              <GoldenBento2x2Card
-                key={bento.id}
-                section={bento}
-                onPressProduct={onNavigateProduct}
-                onPressExplore={onNavigateSegment}
-              />
-            ))
-          )}
-
-          <BalancedElectronicsSection
-            section={homeData.electronicsShowcase}
-            onPressProduct={onNavigateProduct}
-            onPressExplore={onNavigateSegment}
-          />
-
-          {homeData.carousels.map((car) => (
-            <GoldProductCarouselSection
-              key={car.id}
-              section={car}
-              onPressProduct={onNavigateProduct}
-              onPressExplore={onNavigateSegment}
-            />
-          ))}
-
-          <BrowseActivityStrip
-            items={homeData.browseHistory}
-            onPressProduct={onNavigateProduct}
-          />
-
-          <TrustAssurancesGrid badges={homeData.trustBadges} />
-
-          <StoreFooterBar
-            onNavigateSegment={onNavigateSegment}
-            onNavigateAccount={onNavigateAccount}
-          />
-        </ScrollView>
+        />
       ) : null}
     </View>
   );
@@ -172,12 +273,12 @@ const styles = StyleSheet.create({
   },
   retryText: { fontWeight: '800', color: COLORS.textPrimary },
   scrollContent: { paddingBottom: 12 },
-  bentoTabletGrid: {
+  bentoMultiGrid: {
     marginHorizontal: SPACING.md,
     marginTop: SPACING.md,
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 10,
   },
 });

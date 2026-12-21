@@ -68,7 +68,12 @@ const productsController = {
   getProductImage: async (req, res, next) => {
     try {
       const { categoryId, slot } = req.params;
-      const { buffer, mimeType } = await productsService.getProductImageBinary(categoryId, slot);
+      const { buffer, mimeType, etag } = await productsService.getProductImageBinary(categoryId, slot);
+      if (etag && req.headers['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
+      if (etag) res.setHeader('ETag', etag);
       res.setHeader('Content-Type', mimeType);
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.status(200).send(buffer);

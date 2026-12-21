@@ -84,17 +84,90 @@ async function getSellerDashboardData(ownerEmail, dateStr) {
   };
 }
 
-async function listSellerProductsPaged(ownerEmail, segmentCfg, pageIndex, pageSize) {
+const APPAREL_SELLER_COLUMNS = `
+  p.CategoryName, p.CategoryID, p.ProductName, p.BrandName, p.Material, p.Color, p.Size, p.Pattern,
+  p.Style, p.Price, p.Discount, p.FinalPrice, p.IsAvailable, p.DateAdded, p.Description,
+  p.IsActive, p.Gender, p.FitType, p.PantLength, p.Sleevetype, p.Neckstyle, p.Closuretype,
+  p.ProductID, p.OwnerEmailId, p.Manufacturer, p.Packer, p.ItemWeight, p.IncludedComponents,
+  p.GenericName, p.Rank, p.XSSize, p.SSize, p.MSize, p.LSize, p.XLSize, p.XXLSize,
+  p.XXXLSize, p.XXXXLSize, p.StockQuantityForXSMALL, p.StockQuantityForSMALL,
+  p.StockQuantityForMEDIUM, p.StockQuantityForLARGE, p.StockQuantityForXTRALARGE,
+  p.StockQuantityFor2EXTRALARGE, p.StockQuantityFor3EXTRALARGE, p.StockQuantityFor4EXTRALARGE,
+  p.TotalStock
+`;
+
+async function listSellerProductsPaged(ownerEmail, segmentCfg, pageIndex, pageSize, dateAdded) {
   const pool = await ensureConnected(segmentCfg.database);
   const paramName = segmentCfg.segment === 'electronics' ? 'ProductOwnerEmail' : 'OwnerEmailId';
   const emailVal = segmentCfg.segment === 'electronics' ? ownerEmail.slice(0, 25) : ownerEmail.slice(0, 50);
+
+  if (dateAdded) {
+    const offset = (pageIndex - 1) * pageSize;
+    const dateObj = new Date(`${dateAdded}T00:00:00.000Z`);
+
+    if (segmentCfg.segment === 'electronics') {
+      const res = await pool
+        .request()
+        .input('ProductOwnerEmail', sql.VarChar(50), emailVal)
+        .input('TargetDate', sql.Date, dateObj)
+        .input('Offset', sql.Int, offset)
+        .input('PageSize', sql.Int, pageSize)
+        .query(
+          `SELECT Id, CreatedDate, CategoryID, CategotyType, ProductName, BrandName, Color,
+                  ModelNumber, ModelName, BoxContents, Country, Manufacturer, ItemTypeName,
+                  WarrantyDescription, BatteryAverage, BluetoothRange, BluetoothVersion,
+                  Description, MRPPrice, FinalPrice, Discount, IsAvailable, TotalStock,
+                  IsActive, Packer, ItemWeight, OwnerEmailID, ProductList, ProductType
+           FROM dbo.ElectronicsProducts WITH (NOLOCK)
+           WHERE IsActive = 'Yes'
+             AND OwnerEmailID = @ProductOwnerEmail
+             AND TRY_CONVERT(date, CreatedDate) = @TargetDate
+           ORDER BY Id DESC
+           OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+
+           SELECT COUNT_BIG(1) AS TotalCount
+           FROM dbo.ElectronicsProducts WITH (NOLOCK)
+           WHERE IsActive = 'Yes'
+             AND OwnerEmailID = @ProductOwnerEmail
+             AND TRY_CONVERT(date, CreatedDate) = @TargetDate;`
+        );
+      const rows = res.recordsets?.[0] || [];
+      const totalRecords = Number(res.recordsets?.[1]?.[0]?.TotalCount || 0);
+      return { rows, totalRecords };
+    }
+
+    const res = await pool
+      .request()
+      .input('OwnerEmailId', sql.VarChar(50), emailVal)
+      .input('TargetDate', sql.Date, dateObj)
+      .input('Offset', sql.Int, offset)
+      .input('PageSize', sql.Int, pageSize)
+      .query(
+        `SELECT ${APPAREL_SELLER_COLUMNS}
+         FROM dbo.[${segmentCfg.productTable}] p WITH (NOLOCK)
+         WHERE p.IsActive = 'Yes'
+           AND p.OwnerEmailId = @OwnerEmailId
+           AND TRY_CONVERT(date, p.DateAdded) = @TargetDate
+         ORDER BY p.ProductID DESC
+         OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+
+         SELECT COUNT_BIG(1) AS TotalCount
+         FROM dbo.[${segmentCfg.productTable}] WITH (NOLOCK)
+         WHERE IsActive = 'Yes'
+           AND OwnerEmailId = @OwnerEmailId
+           AND TRY_CONVERT(date, DateAdded) = @TargetDate;`
+      );
+    const rows = res.recordsets?.[0] || [];
+    const totalRecords = Number(res.recordsets?.[1]?.[0]?.TotalCount || 0);
+    return { rows, totalRecords };
+  }
 
   const res = await pool
     .request()
     .input(paramName, sql.VarChar(50), emailVal)
     .input('PageIndex', sql.Int, pageIndex)
     .input('PageSize', sql.Int, pageSize)
-    .execute(segmentCfg.sellerGridSp);
+    .execute(segmentCfg.sellerPageSp);
 
   const rows = res.recordsets?.[0] || [];
   const totalCountRow = res.recordsets?.[1]?.[0] || {};

@@ -10,7 +10,7 @@ interface SmartProductImageProps {
   fallbackIconSize?: number;
 }
 
-export const SmartProductImage: React.FC<SmartProductImageProps> = ({
+export const SmartProductImage: React.FC<SmartProductImageProps> = React.memo(({
   uri,
   style,
   resizeMode = 'contain',
@@ -30,14 +30,17 @@ export const SmartProductImage: React.FC<SmartProductImageProps> = ({
   return (
     <Image
       source={{ uri: resolved }}
-      style={style}
+      style={[styles.imageBase, style]}
       resizeMode={resizeMode}
       onError={() => setFailed(true)}
     />
   );
-};
+});
 
 const styles = StyleSheet.create({
+  imageBase: {
+    backgroundColor: '#F9FAFB',
+  },
   fallback: {
     backgroundColor: '#F3F4F6',
     alignItems: 'center',

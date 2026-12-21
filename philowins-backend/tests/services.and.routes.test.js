@@ -8,6 +8,7 @@ const { createSellerService } = require('../src/services/seller.service');
 const { createCartService } = require('../src/services/cart.service');
 const { createOrdersService } = require('../src/services/orders.service');
 const { createProductsService } = require('../src/services/products.service');
+const { createCustomerService } = require('../src/services/customer.service');
 
 test('Seller dashboard service fixes swapped MaleCount/MaleKidsCount bug and adds Electronics count', async () => {
   const sellerSvc = createSellerService({
@@ -40,6 +41,74 @@ test('Seller dashboard service fixes swapped MaleCount/MaleKidsCount bug and add
   assert.equal(dashboard.activeProducts.femaleKids, 43);
   assert.equal(dashboard.activeProducts.electronics, 5);
   assert.equal(dashboard.activeProducts.total, 238);
+  assert.equal(dashboard.kpis.refunds, 0);
+  assert.equal(dashboard.kpis.returns, 0);
+});
+
+test('Seller service lists products across all 5 categories with date filter and stock sum fallback', async () => {
+  const calls = [];
+  const sellerSvc = createSellerService({
+    sellerRepo: {
+      listSellerProductsPaged: async (_email, cfg, _pageIndex, _pageSize, date) => {
+        calls.push({ segment: cfg.segment, date });
+        if (cfg.segment === 'mens') {
+          return {
+            totalRecords: 1,
+            rows: [
+              {
+                CategoryID: 'MPID0001',
+                CategoryName: 'Shirts',
+                ProductName: 'Mens Linen Shirt',
+                BrandName: 'Philowins',
+                Price: '999',
+                Discount: '50',
+                FinalPrice: '499',
+                DateAdded: '2025-08-21 19:13:38',
+                StockQuantityForXSMALL: '1',
+                StockQuantityForSMALL: '2',
+                StockQuantityForMEDIUM: '1',
+                TotalStock: null,
+              },
+            ],
+          };
+        }
+        if (cfg.segment === 'girls') {
+          return {
+            totalRecords: 1,
+            rows: [
+              {
+                CategoryID: 'FKPID0001',
+                CategoryName: 'Kids',
+                ProductName: 'Cotton Frocks',
+                BrandName: 'KSSK',
+                Price: '550',
+                Discount: '30',
+                FinalPrice: '385',
+                DateAdded: '2025-08-28 14:40:54',
+                TotalStock: 2,
+              },
+            ],
+          };
+        }
+        return { totalRecords: 0, rows: [] };
+      },
+    },
+  });
+
+  const allRes = await sellerSvc.listProducts('seller@example.com', {
+    segment: 'all',
+    date: '2025-08-28',
+    pageIndex: 1,
+    pageSize: 20,
+  });
+
+  assert.equal(calls.length, 5);
+  assert.equal(calls[0].date, '2025-08-28');
+  assert.equal(allRes.segment, 'all');
+  assert.equal(allRes.totalRecords, 2);
+  assert.equal(allRes.items[0].categoryId, 'FKPID0001');
+  const mensItem = allRes.items.find((i) => i.categoryId === 'MPID0001');
+  assert.equal(mensItem.totalStock, 4);
 });
 
 test('Cart service prevents IDOR deletion and blocks multi-size increment ambiguity', async () => {
@@ -168,10 +237,10 @@ test('Unsupported DB features cleanly return 501 FEATURE_REQUIRES_DB_SP_APPROVAL
   const wishRes = await request(app).get('/api/v1/wishlist');
   assert.equal(wishRes.status, 501);
 
-  const addrDel = await request(app)
-    .delete('/api/v1/customer/addresses/1')
+  const addrPut = await request(app)
+    .put('/api/v1/customer/addresses/1')
     .set('Authorization', `Bearer ${customerToken}`);
-  assert.equal(addrDel.status, 501);
+  assert.equal(addrPut.status, 501);
 
   const sellerPack = await request(app)
     .patch('/api/v1/seller/orders/ORD123/fulfillment')
@@ -182,6 +251,58 @@ test('Unsupported DB features cleanly return 501 FEATURE_REQUIRES_DB_SP_APPROVAL
   assert.equal(caps.status, 200);
   assert.equal(caps.body.data.databaseSchemaPreserved, true);
   assert.equal(caps.body.data.superAdminSupported, false);
+  assert.equal(caps.body.data.limitations.addressDeleteSupported, true);
+  assert.equal(caps.body.data.limitations.addressSingleDefaultSupported, true);
+});
+
+test('Customer service supports single default address selection, deletion, and ownership checks', async () => {
+  let rows = [
+    { id: 1013, MobileNo: '9789886779', Name: 'Prasath S', HouseNo: '21', City: 'Madurai', Pincode: '625017', DefaultAddress: 'YES' },
+    { id: 1012, MobileNo: '9789886779', Name: 'Prasath S', HouseNo: '21', City: 'Madurai', Pincode: '625017', DefaultAddress: 'YES' },
+  ];
+
+  const svc = createCustomerService({
+    authRepo: { getCustomerEmailByMobile: async () => 'buyer@example.com' },
+    customerRepo: {
+      getAddressesByMobile: async (mobile) => rows.filter((r) => r.MobileNo === mobile),
+      setDefaultAddress: async (mobile, id) => {
+        const hit = rows.find((r) => r.MobileNo === mobile && r.id === id);
+        if (!hit) return false;
+        rows = rows.map((r) =>
+          r.MobileNo === mobile ? { ...r, DefaultAddress: r.id === id ? 'YES' : 'NO' } : r
+        );
+        return true;
+      },
+      deleteAddressById: async (mobile, id) => {
+        const idx = rows.findIndex((r) => r.MobileNo === mobile && r.id === id);
+        if (idx === -1) return false;
+        rows.splice(idx, 1);
+        if (rows.length && !rows.some((r) => r.DefaultAddress === 'YES')) {
+          rows[0].DefaultAddress = 'YES';
+        }
+        return true;
+      },
+    },
+  });
+
+  const switched = await svc.setDefaultAddress('9789886779', '1012');
+  assert.equal(switched.filter((a) => a.isDefault).length, 1);
+  assert.equal(switched.find((a) => a.id === 1012).isDefault, true);
+  assert.equal(switched.find((a) => a.id === 1013).isDefault, false);
+
+  const afterDelete = await svc.deleteAddress('9789886779', '1012');
+  assert.equal(afterDelete.length, 1);
+  assert.equal(afterDelete[0].id, 1013);
+  assert.equal(afterDelete[0].isDefault, true);
+
+  await assert.rejects(
+    svc.deleteAddress('9789886779', '9999'),
+    (err) => err.statusCode === 404 && err.code === 'ADDRESS_NOT_FOUND'
+  );
+  await assert.rejects(
+    svc.deleteAddress('9789886779', 'bad-id'),
+    (err) => err.statusCode === 400 && err.code === 'VALIDATION_ERROR'
+  );
 });
 
 test('resolveMediaUrlsDeep resolves relative image paths per host without mutating cache', () => {

@@ -34,6 +34,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const signIn = useCallback(async (newToken: string, newUser: AuthUser) => {
+    if (newUser.role !== 'customer') {
+      throw new Error('Seller accounts use the dedicated Philowins Seller app.');
+    }
     setInMemoryToken(newToken);
     setToken(newToken);
     setUser(newUser);
@@ -59,9 +62,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           getStorageItem(AUTH_USER_KEY),
         ]);
         if (active && storedToken && storedUser) {
-          setInMemoryToken(storedToken);
-          setToken(storedToken);
-          setUser(JSON.parse(storedUser) as AuthUser);
+          const parsed = JSON.parse(storedUser) as AuthUser;
+          if (parsed.role === 'customer') {
+            setInMemoryToken(storedToken);
+            setToken(storedToken);
+            setUser(parsed);
+          }
         }
       } catch {
         // Ignore corrupted stored auth state

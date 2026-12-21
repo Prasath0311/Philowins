@@ -211,21 +211,11 @@ function createProductsService({ repo = productsRepository } = {}) {
   }
 
   return {
-    async getHome({ customerMobile } = {}) {
+    async getHome() {
       const baseHome = await buildBaseHomePayload();
-
-      let browseHistory = [];
-      if (customerMobile) {
-        try {
-          browseHistory = await this.getBrowseHistory(customerMobile);
-        } catch (_) {
-          browseHistory = [];
-        }
-      }
-
       return {
         ...baseHome,
-        browseHistory,
+        browseHistory: [],
       };
     },
 
@@ -399,17 +389,24 @@ function createProductsService({ repo = productsRepository } = {}) {
 
     async warmHomeCache() {
       const home = await refreshHomePayload();
-      // Pre-warm primary slot-1 images shown above/near the fold in parallel batches
-      const ids = new Set();
-      for (const bento of home.bentoSections || []) {
-        for (const item of bento.items || []) ids.add(item.categoryId);
+      // Pre-warm slot-1 images for bentos, electronics, and carousels in bounded batches
+      const ids = [];
+      const seen = new Set();
+      const collect = (list) => {
+        for (const item of list || []) {
+          if (item?.categoryId && !seen.has(item.categoryId)) {
+            seen.add(item.categoryId);
+            ids.push(item.categoryId);
+          }
+        }
+      };
+      for (const bento of home.bentoSections || []) collect(bento.items);
+      collect(home.electronicsShowcase?.items);
+      for (const car of home.carousels || []) collect(car.items);
+
+      for (let i = 0; i < ids.length; i += 8) {
+        await Promise.allSettled(ids.slice(i, i + 8).map((id) => this.getProductImageBinary(id, 1)));
       }
-      for (const item of home.electronicsShowcase?.items || []) {
-        ids.add(item.categoryId);
-      }
-      await Promise.allSettled(
-        [...ids].map((id) => this.getProductImageBinary(id, 1))
-      );
       return home;
     },
 
@@ -450,6 +447,7 @@ function createProductsService({ repo = productsRepository } = {}) {
       const value = {
         buffer,
         mimeType: detectImageMime(buffer),
+        etag: `W/"${categoryId}-${slot}-${buffer.length}"`,
       };
       if (imageCache.size >= IMAGE_CACHE_MAX) {
         const oldestKey = imageCache.keys().next().value;

@@ -125,10 +125,28 @@ apiClient.interceptors.response.use(
     if (error?.response?.status === 401 && onUnauthorizedCallback) {
       onUnauthorizedCallback();
     }
-    const serverMsg =
+    const details = error?.response?.data?.error?.details;
+    const detailSummary =
+      Array.isArray(details) && details.length
+        ? details
+            .map((d: { path?: string; message?: string }) =>
+              d.path ? `${d.path}: ${d.message}` : d.message
+            )
+            .filter(Boolean)
+            .join('\n')
+        : '';
+
+    const rawMsg =
       error?.response?.data?.error?.message ||
       error?.message ||
       'Network error while reaching Philowins server.';
+    const serverMsg =
+      detailSummary
+        ? `${rawMsg}\n${detailSummary}`
+        : !error?.response
+          ? `${rawMsg} (Could not reach ${API_BASE_URL}. Ensure backend server is running and reachable on your network.)`
+          : rawMsg;
+
     const wrapped = new Error(serverMsg) as Error & {
       code?: string;
       status?: number;
@@ -136,7 +154,7 @@ apiClient.interceptors.response.use(
     };
     wrapped.code = error?.response?.data?.error?.code;
     wrapped.status = error?.response?.status;
-    wrapped.details = error?.response?.data?.error?.details;
+    wrapped.details = details;
     return Promise.reject(wrapped);
   }
 );

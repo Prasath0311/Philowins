@@ -13,7 +13,7 @@ router.get('/addresses', customerController.listAddresses);
 router.get('/addresses/default', customerController.getDefaultAddress);
 router.post('/addresses', validate(createAddressSchema), customerController.addAddress);
 router.put('/addresses/:id', customerController.updateAddressUnsupported);
-router.delete('/addresses/:id', customerController.deleteAddressUnsupported);
-router.patch('/addresses/:id/default', customerController.setDefaultAddressUnsupported);
+router.delete('/addresses/:id', customerController.deleteAddress);
+router.patch('/addresses/:id/default', customerController.setDefaultAddress);
 
 module.exports = router;

@@ -40,25 +40,33 @@ const customerController = {
     }
   },
 
+  deleteAddress: async (req, res, next) => {
+    try {
+      const addresses = await customerService.deleteAddress(req.user.mobile, req.params.id);
+      res.status(200).json({
+        success: true,
+        data: { message: 'Delivery address deleted.', addresses },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  setDefaultAddress: async (req, res, next) => {
+    try {
+      const addresses = await customerService.setDefaultAddress(req.user.mobile, req.params.id);
+      res.status(200).json({
+        success: true,
+        data: { message: 'Default delivery address updated.', addresses },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   updateAddressUnsupported: async (req, res, next) => {
     try {
       await customerService.unsupportedAddressMutation('update');
-    } catch (err) {
-      next(err);
-    }
-  },
-
-  deleteAddressUnsupported: async (req, res, next) => {
-    try {
-      await customerService.unsupportedAddressMutation('delete');
-    } catch (err) {
-      next(err);
-    }
-  },
-
-  setDefaultAddressUnsupported: async (req, res, next) => {
-    try {
-      await customerService.unsupportedAddressMutation('set-default');
     } catch (err) {
       next(err);
     }

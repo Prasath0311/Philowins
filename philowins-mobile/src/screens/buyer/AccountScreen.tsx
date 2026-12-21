@@ -20,7 +20,7 @@ export const AccountScreen: React.FC<{
             {user ? user.userName || user.email || user.mobile : 'Guest Shopper'}
           </Text>
           <Text style={styles.sub}>
-            {user ? `Signed in (${user.role.toUpperCase()}) · ${user.mobile}` : 'Sign in for cart, orders & seller portal'}
+            {user ? `Customer · ${user.mobile}` : 'Sign in for cart, orders & saved addresses'}
           </Text>
         </View>
       </View>

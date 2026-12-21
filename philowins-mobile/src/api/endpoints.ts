@@ -116,6 +116,14 @@ export const customerApi = {
     const res = await apiClient.post('/customer/addresses', payload);
     return res.data.data.addresses as DeliveryAddress[];
   },
+  setDefaultAddress: async (addressId: number) => {
+    const res = await apiClient.patch(`/customer/addresses/${addressId}/default`);
+    return res.data.data.addresses as DeliveryAddress[];
+  },
+  deleteAddress: async (addressId: number) => {
+    const res = await apiClient.delete(`/customer/addresses/${addressId}`);
+    return res.data.data.addresses as DeliveryAddress[];
+  },
 };
 
 export const cartApi = {

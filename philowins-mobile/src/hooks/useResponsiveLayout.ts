@@ -6,7 +6,7 @@ export function useResponsiveLayout() {
   const isLargeTablet = width >= 980;
   const contentWidth = Math.min(width, 1200);
   const gridColumns = isLargeTablet ? 4 : isTablet ? 3 : 2;
-  const bentoPerRow = isTablet ? 2 : 1;
+  const bentoPerRow = isLargeTablet ? 4 : isTablet ? 2 : 1;
 
   return {
     width,

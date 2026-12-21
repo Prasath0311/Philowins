@@ -9,9 +9,13 @@ const sellerDashboardQuerySchema = z.object({
 });
 
 const sellerProductsQuerySchema = z.object({
-  segment: z.enum(['womens', 'mens', 'girls', 'boys', 'electronics']).default('womens'),
+  segment: z.enum(['all', 'womens', 'mens', 'girls', 'boys', 'electronics']).default('all'),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.')
+    .optional(),
   pageIndex: z.coerce.number().int().min(1).max(500).optional().default(1),
-  pageSize: z.coerce.number().int().min(1).max(50).optional().default(20),
+  pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
 });
 
 const sellerOrdersQuerySchema = z.object({

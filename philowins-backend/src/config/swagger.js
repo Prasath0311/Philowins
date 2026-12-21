@@ -70,7 +70,25 @@ const openApiSpec = {
     },
     '/customer/addresses': {
       get: { tags: ['Customer'], security: [{ bearerAuth: [] }], summary: 'List saved delivery addresses', responses: { 200: { description: 'Address list' } } },
-      post: { tags: ['Customer'], security: [{ bearerAuth: [] }], summary: 'Add delivery address', responses: { 201: { description: 'Saved' } } },
+      post: { tags: ['Customer'], security: [{ bearerAuth: [] }], summary: 'Add delivery address (enforces single default)', responses: { 201: { description: 'Saved' } } },
+    },
+    '/customer/addresses/{id}': {
+      delete: {
+        tags: ['Customer'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Delete saved delivery address owned by customer',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: { description: 'Deleted' }, 404: { description: 'Not found' } },
+      },
+    },
+    '/customer/addresses/{id}/default': {
+      patch: {
+        tags: ['Customer'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Set single delivery address as default for customer',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: { description: 'Default updated' }, 404: { description: 'Not found' } },
+      },
     },
     '/products/home': {
       get: { tags: ['Products'], summary: 'Get homepage banners, bento cards, electronics showcase & carousels', responses: { 200: { description: 'Homepage feed' } } },
@@ -145,7 +163,12 @@ const openApiSpec = {
       get: { tags: ['Seller'], security: [{ bearerAuth: [] }], summary: 'Seller KPIs, active product counts & order chart summary', responses: { 200: { description: 'Dashboard' } } },
     },
     '/seller/products': {
-      get: { tags: ['Seller'], security: [{ bearerAuth: [] }], summary: 'List seller products by segment', responses: { 200: { description: 'Paged products' } } },
+      get: {
+        tags: ['Seller'],
+        security: [{ bearerAuth: [] }],
+        summary: 'List seller active products across all 5 categories or single segment with optional date filter',
+        responses: { 200: { description: 'Paged products' } },
+      },
       post: { tags: ['Seller'], security: [{ bearerAuth: [] }], summary: 'Create apparel or electronics product', responses: { 201: { description: 'Created' } } },
     },
     '/seller/products/{categoryId}/images/{slot}': {

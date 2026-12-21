@@ -28,11 +28,11 @@ interface MobileHeaderProps {
 }
 
 const DEFAULT_CATS: QuickCategory[] = [
-  { id: 'mens', label: 'Men', icon: 'shirt-outline' },
-  { id: 'womens', label: 'Women', icon: 'sparkles-outline' },
-  { id: 'girls', label: 'Baby Girl', icon: 'rose-outline' },
-  { id: 'boys', label: 'Baby Boy', icon: 'happy-outline' },
-  { id: 'electronics', label: 'Electronics', icon: 'headset-outline' },
+  { id: 'mens', label: 'MENS', icon: 'shirt-outline' },
+  { id: 'womens', label: 'WOMENS', icon: 'sparkles-outline' },
+  { id: 'girls', label: 'FEMALE KIDS', icon: 'rose-outline' },
+  { id: 'boys', label: 'MALE KIDS', icon: 'happy-outline' },
+  { id: 'electronics', label: 'ELECTRONICS', icon: 'headset-outline' },
 ];
 
 const CATEGORY_TILE_VISUALS: Record<
@@ -68,21 +68,34 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
 
   const searchBar = (
     <View style={[styles.searchBox, isTablet && styles.searchBoxTablet]}>
+      {isTablet && (
+        <View style={styles.scopeChip}>
+          <Text style={styles.scopeText}>All</Text>
+        </View>
+      )}
       <TextInput
         value={query}
         onChangeText={setQuery}
         onSubmitEditing={handleSubmit}
-        placeholder="Search products..."
+        placeholder="Search Philowins products..."
         placeholderTextColor={COLORS.textSecondary}
         returnKeyType="search"
         style={styles.searchInput}
       />
       {query.length > 0 && (
-        <TouchableOpacity onPress={() => setQuery('')} style={styles.clearBtn} accessibilityLabel="Clear search">
+        <TouchableOpacity
+          onPress={() => setQuery('')}
+          style={styles.clearBtn}
+          accessibilityLabel="Clear search"
+        >
           <Ionicons name="close-circle" size={18} color={COLORS.textSecondary} />
         </TouchableOpacity>
       )}
-      <TouchableOpacity onPress={handleSubmit} style={styles.searchSubmitBtn} accessibilityLabel="Search">
+      <TouchableOpacity
+        onPress={handleSubmit}
+        style={styles.searchSubmitBtn}
+        accessibilityLabel="Search"
+      >
         <Ionicons name="search" size={19} color={COLORS.textPrimary} />
       </TouchableOpacity>
     </View>
@@ -90,13 +103,8 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeTop}>
-      {/* Row 1: Extracted Bag Logo + Dosis Wordmark, (inline search on Tablet), Cart & Login */}
       <View style={[styles.topRow, isTablet && styles.topRowTablet]}>
-        <TouchableOpacity
-          onPress={onPressLogo}
-          disabled={!onPressLogo}
-          activeOpacity={0.85}
-        >
+        <TouchableOpacity onPress={onPressLogo} disabled={!onPressLogo} activeOpacity={0.85}>
           <PhilowinsBrand compact={!isTablet} />
         </TouchableOpacity>
 
@@ -119,7 +127,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
             style={styles.accountBtn}
             accessibilityLabel="Account or Login"
           >
-            <Ionicons name="person-circle-outline" size={23} color={COLORS.textInverse} />
+            <Ionicons name="person-circle-outline" size={22} color={COLORS.textInverse} />
             <Text style={styles.userMini} numberOfLines={1}>
               {userLabel || 'Login'}
             </Text>
@@ -127,10 +135,8 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
         </View>
       </View>
 
-      {/* Mobile Search Row */}
       {!isTablet && <View style={styles.searchWrapper}>{searchBar}</View>}
 
-      {/* Charcoal Strip Holding Crisp White Rounded-Square Category Icon Tiles */}
       {onSelectCategory && (
         <View style={styles.categoryTray}>
           <ScrollView
@@ -151,21 +157,11 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
                 <TouchableOpacity
                   key={cat.id}
                   onPress={() => onSelectCategory(cat.id)}
-                  style={styles.catTileItem}
+                  style={[styles.catChipBtn, selected && styles.catChipBtnActive]}
                   activeOpacity={0.82}
                 >
-                  <View
-                    style={[
-                      styles.catWhiteSquare,
-                      isTablet && styles.catWhiteSquareTablet,
-                      selected && styles.catWhiteSquareActive,
-                    ]}
-                  >
-                    <Ionicons
-                      name={visual.icon}
-                      size={isTablet ? 22 : 20}
-                      color={visual.color}
-                    />
+                  <View style={[styles.catMiniTile, selected && styles.catMiniTileActive]}>
+                    <Ionicons name={visual.icon} size={14} color={visual.color} />
                   </View>
                   <Text
                     style={[styles.catLabel, selected && styles.catLabelActive]}
@@ -202,7 +198,7 @@ const styles = StyleSheet.create({
   inlineSearchWrap: {
     flex: 1,
     maxWidth: 560,
-    marginHorizontal: 12,
+    marginHorizontal: 14,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -227,7 +223,7 @@ const styles = StyleSheet.create({
     color: COLORS.textInverse,
     fontSize: 13,
     fontWeight: '600',
-    maxWidth: 90,
+    maxWidth: 96,
   },
   badge: {
     position: 'absolute',
@@ -261,6 +257,19 @@ const styles = StyleSheet.create({
   searchBoxTablet: {
     height: 42,
   },
+  scopeChip: {
+    height: '100%',
+    paddingHorizontal: 12,
+    backgroundColor: '#F3F4F6',
+    borderRightWidth: 1,
+    borderRightColor: '#E5E7EB',
+    justifyContent: 'center',
+  },
+  scopeText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#4B5563',
+  },
   searchInput: {
     flex: 1,
     fontSize: 14,
@@ -279,50 +288,54 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   categoryTray: {
-    backgroundColor: COLORS.charcoalMid,
+    backgroundColor: '#2B2B2B',
     paddingVertical: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#484848',
   },
   categoryList: {
     paddingHorizontal: SPACING.md,
-    gap: 12,
+    gap: 10,
     flexGrow: 1,
-    justifyContent: 'space-around',
+    alignItems: 'center',
   },
   categoryListTablet: {
     justifyContent: 'center',
-    gap: 20,
+    gap: 18,
   },
-  catTileItem: {
+  catChipBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    minWidth: 56,
+    gap: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
-  catWhiteSquare: {
-    width: 48,
-    height: 38,
-    borderRadius: 10,
+  catChipBtnActive: {
+    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+    borderColor: COLORS.brandAmber,
+  },
+  catMiniTile: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
     backgroundColor: COLORS.surface,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: 'transparent',
   },
-  catWhiteSquareTablet: {
-    width: 56,
-    height: 42,
-  },
-  catWhiteSquareActive: {
+  catMiniTileActive: {
+    borderWidth: 1,
     borderColor: COLORS.brandAmber,
   },
   catLabel: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    color: '#E5E7EB',
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#F3F4F6',
+    letterSpacing: 0.3,
   },
   catLabelActive: {
     color: COLORS.brandYellow,
-    fontWeight: '800',
   },
 });

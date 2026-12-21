@@ -20,12 +20,6 @@ import { CheckoutScreen } from '../screens/buyer/CheckoutScreen';
 import { OrdersScreen } from '../screens/buyer/OrdersScreen';
 import { AccountScreen } from '../screens/buyer/AccountScreen';
 
-import { SellerDashboardScreen } from '../screens/seller/SellerDashboardScreen';
-import { SellerProductsScreen } from '../screens/seller/SellerProductsScreen';
-import { AddProductScreen } from '../screens/seller/AddProductScreen';
-import { SellerOrdersScreen } from '../screens/seller/SellerOrdersScreen';
-import { SellerAccountScreen } from '../screens/seller/SellerAccountScreen';
-
 export type BuyerStackParamList = {
   BuyerTabs: { screen?: keyof BuyerTabParamList; params?: Record<string, unknown> } | undefined;
   ProductDetail: { categoryId: string };
@@ -43,17 +37,8 @@ export type BuyerTabParamList = {
   AccountTab: undefined;
 };
 
-export type SellerTabParamList = {
-  SellerDashboardTab: undefined;
-  SellerProductsTab: undefined;
-  AddProductTab: undefined;
-  SellerOrdersTab: undefined;
-  SellerAccountTab: undefined;
-};
-
 const BuyerStack = createNativeStackNavigator<BuyerStackParamList>();
 const BuyerTab = createBottomTabNavigator<BuyerTabParamList>();
-const SellerTab = createBottomTabNavigator<SellerTabParamList>();
 
 const BuyerTabsNavigator: React.FC = () => {
   const { itemCount } = useCart();
@@ -62,7 +47,7 @@ const BuyerTabsNavigator: React.FC = () => {
     <BuyerTab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: COLORS.navyDark,
+        tabBarActiveTintColor: COLORS.charcoalDark,
         tabBarInactiveTintColor: COLORS.textSecondary,
         tabBarStyle: { height: 58, paddingBottom: 6, paddingTop: 4 },
         tabBarIcon: ({ color, size }) => {
@@ -100,7 +85,7 @@ const BuyerTabsNavigator: React.FC = () => {
           const parentNav = navigation.getParent();
           return (
             <CategoryBrowseScreen
-              initialSegment={route.params?.segment || 'womens'}
+              initialSegment={route.params?.segment || 'mens'}
               onPressProduct={(categoryId) =>
                 parentNav?.navigate('ProductDetail', { categoryId })
               }
@@ -120,7 +105,7 @@ const BuyerTabsNavigator: React.FC = () => {
           tabBarBadge: itemCount > 0 ? itemCount : undefined,
           headerShown: true,
           headerTitle: 'Shopping Cart',
-          headerStyle: { backgroundColor: COLORS.navyDark },
+          headerStyle: { backgroundColor: COLORS.charcoalDark },
           headerTintColor: COLORS.textInverse,
         }}
       >
@@ -132,6 +117,7 @@ const BuyerTabsNavigator: React.FC = () => {
               onPressProduct={(categoryId) =>
                 parentNav?.navigate('ProductDetail', { categoryId })
               }
+              onManageAddresses={() => parentNav?.navigate('AddressBook')}
               onProceedCheckout={() => parentNav?.navigate('Checkout')}
             />
           );
@@ -144,7 +130,7 @@ const BuyerTabsNavigator: React.FC = () => {
           title: 'Orders',
           headerShown: true,
           headerTitle: 'Your Orders',
-          headerStyle: { backgroundColor: COLORS.navyDark },
+          headerStyle: { backgroundColor: COLORS.charcoalDark },
           headerTintColor: COLORS.textInverse,
         }}
       >
@@ -167,7 +153,7 @@ const BuyerTabsNavigator: React.FC = () => {
           title: 'Account',
           headerShown: true,
           headerTitle: 'Your Account',
-          headerStyle: { backgroundColor: COLORS.navyDark },
+          headerStyle: { backgroundColor: COLORS.charcoalDark },
           headerTintColor: COLORS.textInverse,
         }}
       >
@@ -186,124 +172,82 @@ const BuyerTabsNavigator: React.FC = () => {
   );
 };
 
-const BuyerPortalNavigator: React.FC = () => (
-  <BuyerStack.Navigator
-    screenOptions={{
-      headerStyle: { backgroundColor: COLORS.navyDark },
-      headerTintColor: COLORS.textInverse,
-    }}
-  >
-    <BuyerStack.Screen
-      name="BuyerTabs"
-      component={BuyerTabsNavigator}
-      options={{ headerShown: false }}
-    />
-    <BuyerStack.Screen name="ProductDetail" options={{ headerShown: false }}>
-      {({ navigation, route }) => (
-        <ProductDetailScreen
-          categoryId={route.params.categoryId}
-          onGoBack={() => navigation.goBack()}
-          onSelectProduct={(nextCategoryId) =>
-            navigation.push('ProductDetail', { categoryId: nextCategoryId })
-          }
-          onSearchSubmit={(query) => navigation.navigate('Search', { query })}
-          onPressAccount={() => navigation.navigate('BuyerTabs', { screen: 'AccountTab' })}
-          onRequireAuth={() => navigation.navigate('AuthModal')}
-          onGoToCart={() => navigation.navigate('BuyerTabs', { screen: 'CartTab' })}
-          onGoToCheckout={() => navigation.navigate('Checkout')}
-        />
-      )}
-    </BuyerStack.Screen>
-    <BuyerStack.Screen name="Search" options={{ headerShown: false }}>
-      {({ navigation, route }) => (
-        <SearchScreen
-          initialQuery={route.params.query}
-          onPressProduct={(categoryId) => navigation.navigate('ProductDetail', { categoryId })}
-          onPressCart={() => navigation.navigate('BuyerTabs', { screen: 'CartTab' })}
-          onPressAccount={() => navigation.navigate('BuyerTabs', { screen: 'AccountTab' })}
-          onPressLogo={() => navigation.navigate('BuyerTabs', { screen: 'HomeTab' })}
-        />
-      )}
-    </BuyerStack.Screen>
-    <BuyerStack.Screen name="AddressBook" options={{ title: 'Delivery Addresses' }}>
-      {({ navigation }) => (
-        <AddressBookScreen onRequireAuth={() => navigation.navigate('AuthModal')} />
-      )}
-    </BuyerStack.Screen>
-    <BuyerStack.Screen name="Checkout" options={{ title: 'Checkout & Payment' }}>
-      {({ navigation }) => (
-        <CheckoutScreen
-          onManageAddresses={() => navigation.navigate('AddressBook')}
-          onOrderSuccess={() => navigation.navigate('BuyerTabs', { screen: 'OrdersTab' })}
-        />
-      )}
-    </BuyerStack.Screen>
-    <BuyerStack.Screen name="AuthModal" options={{ title: 'Sign In / Register' }}>
-      {({ navigation }) => <AuthScreen onGuestContinue={() => navigation.goBack()} />}
-    </BuyerStack.Screen>
-  </BuyerStack.Navigator>
-);
-
-const SellerPortalNavigator: React.FC = () => (
-  <SellerTab.Navigator
-    screenOptions={({ route }) => ({
-      headerShown: false,
-      tabBarActiveTintColor: COLORS.navyDark,
-      tabBarInactiveTintColor: COLORS.textSecondary,
-      tabBarStyle: { height: 58, paddingBottom: 6, paddingTop: 4 },
-      tabBarIcon: ({ color, size }) => {
-        let name: keyof typeof Ionicons.glyphMap = 'stats-chart-outline';
-        if (route.name === 'SellerDashboardTab') name = 'stats-chart-outline';
-        else if (route.name === 'SellerProductsTab') name = 'pricetags-outline';
-        else if (route.name === 'AddProductTab') name = 'add-circle-outline';
-        else if (route.name === 'SellerOrdersTab') name = 'cube-outline';
-        else if (route.name === 'SellerAccountTab') name = 'person-circle-outline';
-        return <Ionicons name={name} size={size} color={color} />;
-      },
-    })}
-  >
-    <SellerTab.Screen
-      name="SellerDashboardTab"
-      component={SellerDashboardScreen}
-      options={{ title: 'Dashboard' }}
-    />
-    <SellerTab.Screen
-      name="SellerProductsTab"
-      component={SellerProductsScreen}
-      options={{ title: 'Products' }}
-    />
-    <SellerTab.Screen
-      name="AddProductTab"
-      component={AddProductScreen}
-      options={{ title: 'Add Item' }}
-    />
-    <SellerTab.Screen
-      name="SellerOrdersTab"
-      component={SellerOrdersScreen}
-      options={{ title: 'Orders' }}
-    />
-    <SellerTab.Screen
-      name="SellerAccountTab"
-      component={SellerAccountScreen}
-      options={{ title: 'Profile' }}
-    />
-  </SellerTab.Navigator>
-);
-
 export const RootNavigator: React.FC = () => {
-  const { user, loading } = useAuth();
+  const { loading } = useAuth();
 
   if (loading) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.background }}>
-        <ActivityIndicator size="large" color={COLORS.navyDark} />
+        <ActivityIndicator size="large" color={COLORS.charcoalDark} />
       </View>
     );
   }
 
   return (
     <NavigationContainer>
-      {user?.role === 'seller' ? <SellerPortalNavigator /> : <BuyerPortalNavigator />}
+      <BuyerStack.Navigator
+        screenOptions={{
+          headerStyle: { backgroundColor: COLORS.charcoalDark },
+          headerTintColor: COLORS.textInverse,
+        }}
+      >
+        <BuyerStack.Screen
+          name="BuyerTabs"
+          component={BuyerTabsNavigator}
+          options={{ headerShown: false }}
+        />
+        <BuyerStack.Screen name="ProductDetail" options={{ headerShown: false }}>
+          {({ navigation, route }) => (
+            <ProductDetailScreen
+              categoryId={route.params.categoryId}
+              onGoBack={() => navigation.goBack()}
+              onSelectProduct={(nextCategoryId) =>
+                navigation.push('ProductDetail', { categoryId: nextCategoryId })
+              }
+              onSearchSubmit={(query) => navigation.navigate('Search', { query })}
+              onPressAccount={() => navigation.navigate('BuyerTabs', { screen: 'AccountTab' })}
+              onRequireAuth={() => navigation.navigate('AuthModal')}
+              onGoToCart={() => navigation.navigate('BuyerTabs', { screen: 'CartTab' })}
+              onGoToCheckout={() => navigation.navigate('Checkout')}
+            />
+          )}
+        </BuyerStack.Screen>
+        <BuyerStack.Screen name="Search" options={{ headerShown: false }}>
+          {({ navigation, route }) => (
+            <SearchScreen
+              initialQuery={route.params.query}
+              onPressProduct={(categoryId) => navigation.navigate('ProductDetail', { categoryId })}
+              onPressCart={() => navigation.navigate('BuyerTabs', { screen: 'CartTab' })}
+              onPressAccount={() => navigation.navigate('BuyerTabs', { screen: 'AccountTab' })}
+              onPressLogo={() => navigation.navigate('BuyerTabs', { screen: 'HomeTab' })}
+            />
+          )}
+        </BuyerStack.Screen>
+        <BuyerStack.Screen name="AddressBook" options={{ title: 'Delivery Addresses' }}>
+          {({ navigation }) => (
+            <AddressBookScreen
+              onRequireAuth={() => navigation.navigate('AuthModal')}
+              onDone={() => navigation.goBack()}
+            />
+          )}
+        </BuyerStack.Screen>
+        <BuyerStack.Screen name="Checkout" options={{ title: 'Checkout & Payment' }}>
+          {({ navigation }) => (
+            <CheckoutScreen
+              onManageAddresses={() => navigation.navigate('AddressBook')}
+              onOrderSuccess={() => navigation.navigate('BuyerTabs', { screen: 'OrdersTab' })}
+            />
+          )}
+        </BuyerStack.Screen>
+        <BuyerStack.Screen name="AuthModal" options={{ headerShown: false }}>
+          {({ navigation }) => (
+            <AuthScreen
+              onGuestContinue={() => navigation.goBack()}
+              onAuthSuccess={() => navigation.goBack()}
+            />
+          )}
+        </BuyerStack.Screen>
+      </BuyerStack.Navigator>
     </NavigationContainer>
   );
 };

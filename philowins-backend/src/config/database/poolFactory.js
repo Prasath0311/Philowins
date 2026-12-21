@@ -11,6 +11,7 @@ function buildPoolConfig(databaseName) {
 
     return {
       driver: 'msnodesqlv8',
+      requestTimeout: env.db.requestTimeout,
       connectionString:
         `Driver={${env.db.odbcDriver}};` +
         `Server=${serverTarget};` +

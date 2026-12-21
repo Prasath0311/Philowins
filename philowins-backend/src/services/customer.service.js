@@ -1,6 +1,14 @@
-const { NotImplementedFeatureError } = require('../utils/errors');
+const { AppError, NotImplementedFeatureError } = require('../utils/errors');
 const authRepository = require('../repositories/auth.repository');
 const customerRepository = require('../repositories/customer.repository');
+
+function parseAddressId(rawId) {
+  const parsed = Number.parseInt(String(rawId || ''), 10);
+  if (!Number.isInteger(parsed) || parsed <= 0 || String(parsed) !== String(rawId).trim()) {
+    throw new AppError('Invalid delivery address ID.', 400, 'VALIDATION_ERROR');
+  }
+  return parsed;
+}
 
 function normalizeAddress(row) {
   if (!row) return null;
@@ -20,7 +28,7 @@ function normalizeAddress(row) {
     phone1: row.Phone1,
     phone2: row.Phone2,
     pincode: row.Pincode,
-    isDefault: String(row.DefaultAddress || '').toUpperCase() === 'YES',
+    isDefault: String(row.DefaultAddress || '').trim().toUpperCase() === 'YES',
   };
 }
 
@@ -74,10 +82,28 @@ function createCustomerService({ customerRepo = customerRepository, authRepo = a
       return this.listAddresses(user.mobile);
     },
 
+    async setDefaultAddress(mobileNo, rawId) {
+      const addressId = parseAddressId(rawId);
+      const updated = await customerRepo.setDefaultAddress(mobileNo.slice(0, 15), addressId);
+      if (!updated) {
+        throw new AppError('Delivery address not found.', 404, 'ADDRESS_NOT_FOUND');
+      }
+      return this.listAddresses(mobileNo);
+    },
+
+    async deleteAddress(mobileNo, rawId) {
+      const addressId = parseAddressId(rawId);
+      const deleted = await customerRepo.deleteAddressById(mobileNo.slice(0, 15), addressId);
+      if (!deleted) {
+        throw new AppError('Delivery address not found.', 404, 'ADDRESS_NOT_FOUND');
+      }
+      return this.listAddresses(mobileNo);
+    },
+
     async unsupportedAddressMutation(action) {
       throw new NotImplementedFeatureError(
         `Address ${action}`,
-        'No stored procedure exists in __________02PhilowinsCart to update/delete or toggle DefaultAddress on CustomersDeliveryAddress.'
+        'No stored procedure exists in __________02PhilowinsCart to edit existing columns on CustomersDeliveryAddress.'
       );
     },
   };
