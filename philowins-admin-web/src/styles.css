@@ -614,15 +614,46 @@ tbody tr:hover {
   gap: 6px;
 }
 
-.pager-btns button {
-  padding: 5px 10px;
+.pager-btns button.pager-nav-btn {
+  padding: 5px 12px;
   font-size: 12.5px;
+  font-weight: 700;
+  border-radius: 7px;
+  border: 1px solid #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.pager-btns button.pager-nav-btn:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #3b82f6;
+}
+
+.pager-btns button.pager-nav-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.pager-btns button.pager-nav-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.pager-btns button.pager-nav-btn:disabled {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+  cursor: not-allowed;
 }
 
 .pager-page {
   font-size: 12.5px;
-  font-weight: 600;
-  padding: 0 6px;
+  font-weight: 700;
+  color: #334155;
+  padding: 0 8px;
 }
 
 .thumb {

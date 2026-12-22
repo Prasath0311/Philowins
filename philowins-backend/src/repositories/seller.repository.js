@@ -1,6 +1,36 @@
 const { ensureConnected, sql } = require('../config/database');
 const { SEGMENT_CONFIG } = require('../utils/categoryPrefix');
 
+async function fetchActiveApparelCounts(mainPool, ownerEmail) {
+  try {
+    const res = await mainPool
+      .request()
+      .input('OwnerEmailId', sql.NVarChar(500), ownerEmail)
+      .execute('dbo.SP_GetActiveProductCountsforSeller');
+    return res.recordset?.[0] || {};
+  } catch (err) {
+    if (err?.number !== 2812) throw err;
+    const emailFull = String(ownerEmail || '').slice(0, 50);
+    const email25 = String(ownerEmail || '').slice(0, 25);
+    const res = await mainPool
+      .request()
+      .input('OwnerFull', sql.VarChar(50), emailFull)
+      .input('Owner25', sql.VarChar(25), email25)
+      .query(
+        `SELECT
+           (SELECT COUNT_BIG(1) FROM dbo.InsertProductListforWoMens WITH (NOLOCK)
+            WHERE IsActive = 'Yes' AND (OwnerEmailId = @OwnerFull OR OwnerEmailId = @Owner25)) AS WomensCount,
+           (SELECT COUNT_BIG(1) FROM dbo.InsertProductListforMens WITH (NOLOCK)
+            WHERE IsActive = 'Yes' AND (OwnerEmailId = @OwnerFull OR OwnerEmailId = @Owner25)) AS MaleKidsCount,
+           (SELECT COUNT_BIG(1) FROM dbo.InsertProductListforFemaleKids WITH (NOLOCK)
+            WHERE IsActive = 'Yes' AND (OwnerEmailId = @OwnerFull OR OwnerEmailId = @Owner25)) AS FemaleKidsCount,
+           (SELECT COUNT_BIG(1) FROM dbo.InsertProductListforMalesKids WITH (NOLOCK)
+            WHERE IsActive = 'Yes' AND (OwnerEmailId = @OwnerFull OR OwnerEmailId = @Owner25)) AS MaleCount;`
+      );
+    return res.recordset?.[0] || {};
+  }
+}
+
 async function getSellerDashboardData(ownerEmail, dateStr) {
   const [cartPool, mainPool, elecPool] = await Promise.all([
     ensureConnected('cart'),
@@ -13,54 +43,25 @@ async function getSellerDashboardData(ownerEmail, dateStr) {
   const email255 = ownerEmail.slice(0, 255);
   const dateObj = new Date(`${dateStr}T00:00:00.000Z`);
 
-  const [
-    summaryRes,
-    totalSalesRes,
-    dailySalesRes,
-    paidCountRes,
-    pendingCountRes,
-    todayPaidRes,
-    todayQtyRes,
-    notPackedRes,
-    chartRes,
-    activeCountsRes,
-    elecSellerRes,
-  ] = await Promise.all([
+  const [cartRes, rawProductCounts, elecSellerRes] = await Promise.all([
     cartPool
       .request()
-      .input('ProductOwnerEmailId', sql.NVarChar(150), email150)
+      .input('Email50', sql.NVarChar(50), email50)
+      .input('Email150', sql.NVarChar(150), email150)
+      .input('Email255', sql.NVarChar(255), email255)
       .input('SelectedDate', sql.Date, dateObj)
-      .execute('dbo.usp_GetDashboardSummary_ByDate_forSeller'),
-    cartPool.request().input('ProductOwnerEmailId', sql.NVarChar(255), email255).execute('dbo.usp_GetTotalSales_ByOwner'),
-    cartPool
-      .request()
-      .input('ProductOwnerEmailId', sql.NVarChar(150), email150)
-      .input('CreatedOn', sql.Date, dateObj)
-      .execute('dbo.usp_GetDailySales_ByOwner'),
-    cartPool.request().input('ProductOwnerEmailId', sql.NVarChar(255), email255).execute('dbo.usp_GetPaidOrderCount'),
-    cartPool.request().input('ProductOwnerEmailId', sql.NVarChar(255), email255).execute('dbo.usp_GetPendingOrderCount'),
-    cartPool
-      .request()
-      .input('ProductOwnerEmailId', sql.NVarChar(255), email255)
-      .input('CreatedOn', sql.Date, dateObj)
-      .execute('dbo.usp_GetTodayPaidOrderCount'),
-    cartPool
-      .request()
-      .input('ProductOwnerEmailId', sql.NVarChar(50), email50)
-      .input('CreatedOn', sql.Date, dateObj)
-      .execute('dbo.usp_GetTodayOrderProductCount'),
-    cartPool
-      .request()
-      .input('ProductOwnerEmailId', sql.NVarChar(50), email50)
-      .execute('dbo.usp_GetPendingOrdersNotPackedCount_ByOwner'),
-    cartPool
-      .request()
-      .input('ProductOwnerEmailId', sql.NVarChar(50), email50)
-      .execute('PhilowinsCart.SP_GetOrderStatusSummaryforCreatingChart'),
-    mainPool
-      .request()
-      .input('OwnerEmailId', sql.NVarChar(500), ownerEmail)
-      .execute('dbo.SP_GetActiveProductCountsforSeller'),
+      .query(
+        `EXEC dbo.usp_GetDashboardSummary_ByDate_forSeller @ProductOwnerEmailId = @Email150, @SelectedDate = @SelectedDate;
+         EXEC dbo.usp_GetTotalSales_ByOwner @ProductOwnerEmailId = @Email255;
+         EXEC dbo.usp_GetDailySales_ByOwner @ProductOwnerEmailId = @Email150, @CreatedOn = @SelectedDate;
+         EXEC dbo.usp_GetPaidOrderCount @ProductOwnerEmailId = @Email255;
+         EXEC dbo.usp_GetPendingOrderCount @ProductOwnerEmailId = @Email255;
+         EXEC dbo.usp_GetTodayPaidOrderCount @ProductOwnerEmailId = @Email255, @CreatedOn = @SelectedDate;
+         EXEC dbo.usp_GetTodayOrderProductCount @ProductOwnerEmailId = @Email50, @CreatedOn = @SelectedDate;
+         EXEC dbo.usp_GetPendingOrdersNotPackedCount_ByOwner @ProductOwnerEmailId = @Email50;
+         EXEC PhilowinsCart.SP_GetOrderStatusSummaryforCreatingChart @ProductOwnerEmailId = @Email50;`
+      ),
+    fetchActiveApparelCounts(mainPool, ownerEmail),
     elecPool
       .request()
       .input('ProductOwnerEmail', sql.VarChar(50), ownerEmail.slice(0, 25))
@@ -69,17 +70,18 @@ async function getSellerDashboardData(ownerEmail, dateStr) {
       .execute('dbo.SP_ElectronicsProducts_PagingFast_SellerPoint'),
   ]);
 
+  const rs = cartRes.recordsets || [];
   return {
-    summary: summaryRes.recordset?.[0] || {},
-    totalSales: Number(totalSalesRes.recordset?.[0]?.TotalCost || 0),
-    dailySales: Number(dailySalesRes.recordset?.[0]?.TotalCost || 0),
-    paidOrders: Number(paidCountRes.recordset?.[0]?.PaidCount || 0),
-    pendingOrders: Number(pendingCountRes.recordset?.[0]?.PaidCount || 0),
-    todayPaidOrders: Number(todayPaidRes.recordset?.[0]?.PaidOrderCount || 0),
-    todayProductsSold: Number(todayQtyRes.recordset?.[0]?.TotalProducts || 0),
-    notPackedOrders: Number(notPackedRes.recordset?.[0]?.NotPackedCount || 0),
-    chart: chartRes.recordset || [],
-    rawProductCounts: activeCountsRes.recordset?.[0] || {},
+    summary: rs[0]?.[0] || {},
+    totalSales: Number(rs[1]?.[0]?.TotalCost || 0),
+    dailySales: Number(rs[2]?.[0]?.TotalCost || 0),
+    paidOrders: Number(rs[3]?.[0]?.PaidCount || 0),
+    pendingOrders: Number(rs[4]?.[0]?.PaidCount || 0),
+    todayPaidOrders: Number(rs[5]?.[0]?.PaidOrderCount || 0),
+    todayProductsSold: Number(rs[6]?.[0]?.TotalProducts || 0),
+    notPackedOrders: Number(rs[7]?.[0]?.NotPackedCount || 0),
+    chart: rs[8] || [],
+    rawProductCounts,
     electronicsTotalCount: Number(elecSellerRes.recordsets?.[1]?.[0]?.TotalCount || 0),
   };
 }
@@ -443,33 +445,50 @@ async function getSellerProductDetailRaw(segmentCfg, ownerEmail, categoryId) {
     return res.recordset?.[0] || null;
   }
 
-  const res = await pool
-    .request()
-    .input('CategoryID', sql.VarChar(100), categoryId)
-    .input('OwnerEmailId', sql.VarChar(50), emailVal)
-    .query(
-      `SELECT TOP 1 ${APPAREL_SELLER_COLUMNS},
-              ISNULL(imgs.hasImg1, 0) AS hasImg1,
-              ISNULL(imgs.hasImg2, 0) AS hasImg2,
-              ISNULL(imgs.hasImg3, 0) AS hasImg3,
-              ISNULL(imgs.hasImg4, 0) AS hasImg4,
-              ISNULL(imgs.hasImg5, 0) AS hasImg5
-       FROM dbo.[${segmentCfg.productTable}] p WITH (NOLOCK)
-       OUTER APPLY (
-         SELECT
-           MAX(CASE WHEN DATALENGTH(img.img1) > 0 THEN 1 ELSE 0 END) AS hasImg1,
-           MAX(CASE WHEN DATALENGTH(img.img2) > 0 THEN 1 ELSE 0 END) AS hasImg2,
-           MAX(CASE WHEN DATALENGTH(img.img3) > 0 THEN 1 ELSE 0 END) AS hasImg3,
-           MAX(CASE WHEN DATALENGTH(img.img4) > 0 THEN 1 ELSE 0 END) AS hasImg4,
-           MAX(CASE WHEN DATALENGTH(img.img5) > 0 THEN 1 ELSE 0 END) AS hasImg5
-         FROM dbo.[${segmentCfg.imageTable}] img WITH (NOLOCK)
-         WHERE LTRIM(RTRIM(img.CategoryID)) = LTRIM(RTRIM(p.CategoryID))
-       ) imgs
-       WHERE LTRIM(RTRIM(p.CategoryID)) = LTRIM(RTRIM(@CategoryID))
-         AND LTRIM(RTRIM(p.OwnerEmailId)) = LTRIM(RTRIM(@OwnerEmailId))
-         AND UPPER(LTRIM(RTRIM(ISNULL(p.IsActive, '')))) <> 'DELETED';`
-    );
-  return res.recordset?.[0] || null;
+  try {
+    const res = await pool
+      .request()
+      .input('CategoryID', sql.VarChar(100), categoryId)
+      .input('OwnerEmailId', sql.VarChar(50), emailVal)
+      .query(
+        `SELECT TOP 1 ${APPAREL_SELLER_COLUMNS},
+                ISNULL(imgs.hasImg1, 0) AS hasImg1,
+                ISNULL(imgs.hasImg2, 0) AS hasImg2,
+                ISNULL(imgs.hasImg3, 0) AS hasImg3,
+                ISNULL(imgs.hasImg4, 0) AS hasImg4,
+                ISNULL(imgs.hasImg5, 0) AS hasImg5
+         FROM dbo.[${segmentCfg.productTable}] p WITH (NOLOCK)
+         OUTER APPLY (
+           SELECT
+             MAX(CASE WHEN DATALENGTH(img.img1) > 0 THEN 1 ELSE 0 END) AS hasImg1,
+             MAX(CASE WHEN DATALENGTH(img.img2) > 0 THEN 1 ELSE 0 END) AS hasImg2,
+             MAX(CASE WHEN DATALENGTH(img.img3) > 0 THEN 1 ELSE 0 END) AS hasImg3,
+             MAX(CASE WHEN DATALENGTH(img.img4) > 0 THEN 1 ELSE 0 END) AS hasImg4,
+             MAX(CASE WHEN DATALENGTH(img.img5) > 0 THEN 1 ELSE 0 END) AS hasImg5
+           FROM dbo.[${segmentCfg.imageTable}] img WITH (NOLOCK)
+           WHERE LTRIM(RTRIM(img.CategoryID)) = LTRIM(RTRIM(p.CategoryID))
+         ) imgs
+         WHERE LTRIM(RTRIM(p.CategoryID)) = LTRIM(RTRIM(@CategoryID))
+           AND LTRIM(RTRIM(p.OwnerEmailId)) = LTRIM(RTRIM(@OwnerEmailId))
+           AND UPPER(LTRIM(RTRIM(ISNULL(p.IsActive, '')))) <> 'DELETED';`
+      );
+    return res.recordset?.[0] || null;
+  } catch (err) {
+    if (err?.number !== 208) throw err;
+    const res = await pool
+      .request()
+      .input('CategoryID', sql.VarChar(100), categoryId)
+      .input('OwnerEmailId', sql.VarChar(50), emailVal)
+      .query(
+        `SELECT TOP 1 ${APPAREL_SELLER_COLUMNS},
+                0 AS hasImg1, 0 AS hasImg2, 0 AS hasImg3, 0 AS hasImg4, 0 AS hasImg5
+         FROM dbo.[${segmentCfg.productTable}] p WITH (NOLOCK)
+         WHERE LTRIM(RTRIM(p.CategoryID)) = LTRIM(RTRIM(@CategoryID))
+           AND LTRIM(RTRIM(p.OwnerEmailId)) = LTRIM(RTRIM(@OwnerEmailId))
+           AND UPPER(LTRIM(RTRIM(ISNULL(p.IsActive, '')))) <> 'DELETED';`
+      );
+    return res.recordset?.[0] || null;
+  }
 }
 
 async function createApparelProduct(segmentCfg, ownerEmail, data) {

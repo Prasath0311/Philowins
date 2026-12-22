@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -10,6 +10,11 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { productsApi } from '../../api/endpoints';
+import {
+  AmazonFilterModal,
+  AmazonPickerSheet,
+  type FilterSectionConfig,
+} from '../../components/common/AmazonFilterModal';
 import { MobileHeader } from '../../components/common/MobileHeader';
 import { PriceBlock } from '../../components/common/PriceBlock';
 import { ProductGridSkeleton } from '../../components/common/ProductGridSkeleton';
@@ -57,6 +62,8 @@ export const SearchScreen: React.FC<{
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [sortPickerOpen, setSortPickerOpen] = useState(false);
 
   const requestIdRef = useRef(0);
   const segmentFilterRef = useRef<SearchSegmentFilter>(segmentFilter);
@@ -155,6 +162,50 @@ export const SearchScreen: React.FC<{
     }
   };
 
+  const sortOptions = useMemo(
+    () => [
+      { id: 'relevance', label: 'Best Match' },
+      { id: 'price_asc', label: 'Price: Low to High' },
+      { id: 'price_desc', label: 'Price: High to Low' },
+      { id: 'discount_desc', label: 'Highest Discount' },
+    ],
+    []
+  );
+
+  const filterSections = useMemo<FilterSectionConfig[]>(
+    () => [
+      {
+        key: 'department',
+        title: 'Department',
+        value: segmentFilter,
+        options: [
+          { id: 'all', label: 'All Products' },
+          { id: 'apparel', label: 'Fashion & Apparel' },
+          { id: 'electronics', label: 'Electronics' },
+        ],
+      },
+      {
+        key: 'availability',
+        title: 'Availability',
+        value: inStockOnly ? 'in_stock' : 'all',
+        options: [
+          { id: 'all', label: 'Include Out of Stock' },
+          { id: 'in_stock', label: 'In Stock Only' },
+        ],
+      },
+      {
+        key: 'sortBy',
+        title: 'Sort By',
+        value: sortBy,
+        options: sortOptions,
+      },
+    ],
+    [segmentFilter, inStockOnly, sortBy, sortOptions]
+  );
+
+  const activeFilterCount =
+    (segmentFilter !== 'all' ? 1 : 0) + (inStockOnly ? 1 : 0) + (sortBy !== 'relevance' ? 1 : 0);
+
   const handleSelectRecent = (term: string) => {
     setQuery(term);
     void runSearch(term, segmentFilter, 1, sortBy, inStockOnly, false);
@@ -189,51 +240,122 @@ export const SearchScreen: React.FC<{
         style={styles.filterBarScroll}
         contentContainerStyle={styles.filterBar}
       >
+        <TouchableOpacity
+          onPress={() => setFilterOpen(true)}
+          style={[styles.amazonFilterBtn, activeFilterCount > 0 && styles.amazonFilterBtnActive]}
+          activeOpacity={0.85}
+        >
+          <Ionicons
+            name="options-outline"
+            size={15}
+            color={activeFilterCount > 0 ? '#0F766E' : COLORS.textPrimary}
+          />
+          <Text
+            style={[
+              styles.amazonFilterTxt,
+              activeFilterCount > 0 && styles.amazonFilterTxtActive,
+            ]}
+          >
+            Filters
+          </Text>
+          {activeFilterCount > 0 ? (
+            <View style={styles.filterCountPill}>
+              <Text style={styles.filterCountTxt}>{activeFilterCount}</Text>
+            </View>
+          ) : (
+            <Ionicons name="chevron-down" size={13} color={COLORS.textSecondary} />
+          )}
+        </TouchableOpacity>
+
         {(['all', 'apparel', 'electronics'] as const).map((f) => (
-          <PressableScale
+          <TouchableOpacity
             key={f}
             onPress={() => applyFilter(f)}
-            haptic="selection"
+            activeOpacity={0.84}
             style={[styles.filterChip, segmentFilter === f && styles.filterChipActive]}
           >
             <Text style={[styles.filterText, segmentFilter === f && styles.filterTextActive]}>
-              {f === 'all' ? 'All Products' : f === 'apparel' ? 'Apparel' : 'Electronics'}
+              {f === 'all' ? 'All' : f === 'apparel' ? 'Apparel' : 'Electronics'}
             </Text>
-          </PressableScale>
+          </TouchableOpacity>
         ))}
 
-        <View style={styles.filterDivider} />
+        <TouchableOpacity
+          onPress={() => setSortPickerOpen(true)}
+          style={[styles.filterChip, sortBy !== 'relevance' && styles.filterChipSelected]}
+          activeOpacity={0.84}
+        >
+          <Text
+            style={[
+              styles.filterText,
+              sortBy !== 'relevance' && styles.filterTextSelected,
+            ]}
+          >
+            {sortBy === 'price_asc'
+              ? 'Price: Low'
+              : sortBy === 'price_desc'
+                ? 'Price: High'
+                : sortBy === 'discount_desc'
+                  ? 'Discount'
+                  : 'Sort'}
+          </Text>
+          <Ionicons
+            name="chevron-down"
+            size={13}
+            color={sortBy !== 'relevance' ? '#0F766E' : COLORS.textSecondary}
+          />
+        </TouchableOpacity>
 
-        <PressableScale
+        <TouchableOpacity
           onPress={toggleStock}
-          haptic="selection"
+          activeOpacity={0.84}
           style={[styles.filterChip, inStockOnly && styles.filterChipStock]}
         >
-          <Text style={[styles.filterText, inStockOnly && styles.filterTextActive]}>
+          <Ionicons
+            name={inStockOnly ? 'checkmark-circle' : 'ellipse-outline'}
+            size={14}
+            color={inStockOnly ? '#FFFFFF' : '#64748B'}
+          />
+          <Text style={[styles.filterText, inStockOnly && styles.filterTextWhite]}>
             In Stock
           </Text>
-        </PressableScale>
-
-        {(
-          [
-            ['relevance', 'Best Match'],
-            ['price_asc', 'Price ↑'],
-            ['price_desc', 'Price ↓'],
-            ['discount_desc', 'Discount'],
-          ] as const
-        ).map(([id, label]) => (
-          <PressableScale
-            key={id}
-            onPress={() => applySort(id)}
-            haptic="selection"
-            style={[styles.filterChip, sortBy === id && styles.filterChipActive]}
-          >
-            <Text style={[styles.filterText, sortBy === id && styles.filterTextActive]}>
-              {label}
-            </Text>
-          </PressableScale>
-        ))}
+        </TouchableOpacity>
       </ScrollView>
+
+      <AmazonFilterModal
+        visible={filterOpen}
+        title="Filter & Sort Results"
+        sections={filterSections}
+        onApply={(next) => {
+          const nextSeg = (next.department || 'all') as SearchSegmentFilter;
+          const nextStock = next.availability === 'in_stock';
+          const nextSort = (next.sortBy || 'relevance') as SearchSort;
+          setSegmentFilter(nextSeg);
+          setInStockOnly(nextStock);
+          setSortBy(nextSort);
+          if (query.trim()) {
+            void runSearch(query, nextSeg, 1, nextSort, nextStock, false);
+          }
+        }}
+        onResetAll={() => {
+          setSegmentFilter('all');
+          setInStockOnly(false);
+          setSortBy('relevance');
+          if (query.trim()) {
+            void runSearch(query, 'all', 1, 'relevance', false, false);
+          }
+        }}
+        onClose={() => setFilterOpen(false)}
+      />
+
+      <AmazonPickerSheet
+        visible={sortPickerOpen}
+        title="Sort Results By"
+        options={sortOptions}
+        selectedId={sortBy}
+        onSelect={(id) => applySort(id as SearchSort)}
+        onClose={() => setSortPickerOpen(false)}
+      />
 
       {recentSearches.length > 0 ? (
         <View style={styles.recentWrap}>
@@ -379,23 +501,55 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: SPACING.md,
-    paddingVertical: 10,
+    paddingVertical: 8,
   },
-  filterDivider: { width: 1, height: 20, backgroundColor: COLORS.border, marginHorizontal: 2 },
-  filterChip: {
-    minHeight: 36,
+  amazonFilterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 34,
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.surfaceMuted,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    justifyContent: 'center',
+    borderColor: '#CBD5E1',
   },
-  filterChipActive: { backgroundColor: COLORS.charcoalDark, borderColor: COLORS.charcoalDark },
+  amazonFilterBtnActive: {
+    backgroundColor: '#F0FDFA',
+    borderColor: '#0F766E',
+  },
+  amazonFilterTxt: { fontSize: 12.5, fontWeight: '700', color: COLORS.textPrimary },
+  amazonFilterTxtActive: { color: '#0F766E' },
+  filterCountPill: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#0F766E',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  filterCountTxt: { fontSize: 10.5, fontWeight: '800', color: '#FFFFFF' },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.pill,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  filterChipActive: { backgroundColor: '#FEF3C7', borderColor: '#D97706' },
+  filterChipSelected: { backgroundColor: '#F0FDFA', borderColor: '#0F766E' },
   filterChipStock: { backgroundColor: '#15803D', borderColor: '#15803D' },
-  filterText: { fontSize: 12, fontWeight: '600', color: COLORS.textPrimary },
-  filterTextActive: { color: COLORS.textInverse },
+  filterText: { fontSize: 12, fontWeight: '700', color: COLORS.textPrimary },
+  filterTextActive: { color: COLORS.charcoalDark, fontWeight: '800' },
+  filterTextSelected: { color: '#0F766E' },
+  filterTextWhite: { color: '#FFFFFF' },
   countMeta: { fontSize: 12, color: COLORS.textSecondary, marginBottom: 8 },
   loadMoreBtn: {
     marginTop: 12,

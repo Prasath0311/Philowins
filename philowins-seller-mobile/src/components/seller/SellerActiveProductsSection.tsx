@@ -17,7 +17,7 @@ import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import type { SellerProductSummary, SellerSegmentFilter } from '../../types/api.types';
 import { formatInr } from '../../utils/currency';
-import { FilterDropdown } from './FilterDropdown';
+import { AmazonFilterModal, type SellerFilterSection } from './AmazonFilterModal';
 import { PaginationBar } from './PaginationBar';
 
 export interface CategoryTabDef {
@@ -216,7 +216,55 @@ export const SellerActiveProductsSection: React.FC<SellerActiveProductsSectionPr
   const { isTablet, height } = useResponsiveLayout();
   const [viewMode, setViewMode] = useState<'auto' | 'table' | 'cards'>('table');
   const [detailItem, setDetailItem] = useState<SellerProductSummary | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
   const tableMaxHeight = Math.min(460, Math.max(240, Math.round(height * 0.52)));
+
+  const filterSections = useMemo<SellerFilterSection[]>(() => {
+    const secs: SellerFilterSection[] = [
+      {
+        key: 'category',
+        title: 'Category',
+        value: selectedCategory,
+        options: categories.map((cat) => ({
+          id: cat.id,
+          label: cat.label,
+          count: cat.count,
+        })),
+      },
+    ];
+    if (onChangeStockStatus) {
+      secs.push({
+        key: 'stockStatus',
+        title: 'Stock Status',
+        value: stockStatus,
+        options: [
+          { id: 'all', label: 'All Stock' },
+          { id: 'in_stock', label: 'In Stock' },
+          { id: 'low_stock', label: 'Low Stock (1–5)' },
+          { id: 'out_of_stock', label: 'Out of Stock' },
+        ],
+      });
+    }
+    if (onChangeSortBy) {
+      secs.push({
+        key: 'sortBy',
+        title: 'Sort Products By',
+        value: sortBy,
+        options: [
+          { id: 'newest', label: 'Newest First' },
+          { id: 'price_asc', label: 'Price: Low to High' },
+          { id: 'price_desc', label: 'Price: High to Low' },
+          { id: 'stock_asc', label: 'Stock: Low to High' },
+        ],
+      });
+    }
+    return secs;
+  }, [selectedCategory, categories, stockStatus, sortBy, onChangeStockStatus, onChangeSortBy]);
+
+  const activeFilterCount =
+    (selectedCategory !== 'all' ? 1 : 0) +
+    (stockStatus !== 'all' ? 1 : 0) +
+    (sortBy !== 'newest' ? 1 : 0);
 
   const effectiveView: 'table' | 'cards' =
     viewMode === 'auto' ? (isTablet ? 'table' : 'cards') : viewMode;
@@ -505,72 +553,103 @@ export const SellerActiveProductsSection: React.FC<SellerActiveProductsSectionPr
         </View>
       </View>
 
-      {/* Dropdown Filter Bar: Category, Stock Status & Sort */}
-      <View style={styles.dropdownRow}>
-        <FilterDropdown
-          label="Category"
-          modalTitle="Select Category"
-          value={selectedCategory}
-          defaultValue="all"
-          options={categories.map((cat) => ({
-            id: cat.id,
-            label: cat.label,
-            count: cat.count,
-          }))}
-          onChange={onSelectCategory}
-        />
-
-        {onChangeStockStatus ? (
-          <FilterDropdown
-            label="Stock"
-            modalTitle="Stock Status"
-            value={stockStatus}
-            defaultValue="all"
-            options={[
-              { id: 'all', label: 'All Stock' },
-              { id: 'in_stock', label: 'In Stock' },
-              { id: 'low_stock', label: 'Low Stock (1–5)' },
-              { id: 'out_of_stock', label: 'Out of Stock' },
-            ]}
-            onChange={onChangeStockStatus}
+      {/* Compact Amazon-Style Search + Single Filter Button */}
+      <View style={styles.amazonToolbar}>
+        <View style={styles.searchBar}>
+          <Ionicons name="search-outline" size={16} color="#64748B" />
+          <TextInput
+            value={searchQuery}
+            onChangeText={(txt) => onChangeSearch(txt, false)}
+            onSubmitEditing={() => onChangeSearch(searchQuery, true)}
+            returnKeyType="search"
+            placeholder="Search CategoryID, ProductName, Brand, Model, Color..."
+            placeholderTextColor="#94A3B8"
+            style={styles.searchInput}
           />
-        ) : null}
+          {searchQuery ? (
+            <TouchableOpacity onPress={() => onChangeSearch('', true)}>
+              <Ionicons name="close-circle" size={17} color="#94A3B8" />
+            </TouchableOpacity>
+          ) : null}
+        </View>
 
-        {onChangeSortBy ? (
-          <FilterDropdown
-            label="Sort"
-            modalTitle="Sort Products"
-            value={sortBy}
-            defaultValue="newest"
-            options={[
-              { id: 'newest', label: 'Newest First' },
-              { id: 'price_asc', label: 'Price: Low to High' },
-              { id: 'price_desc', label: 'Price: High to Low' },
-              { id: 'stock_asc', label: 'Stock: Low to High' },
-            ]}
-            onChange={onChangeSortBy}
+        <TouchableOpacity
+          onPress={() => setFilterOpen(true)}
+          style={[
+            styles.amazonFilterBtn,
+            activeFilterCount > 0 && styles.amazonFilterBtnActive,
+          ]}
+          activeOpacity={0.85}
+        >
+          <Ionicons
+            name="options-outline"
+            size={16}
+            color={activeFilterCount > 0 ? '#0F766E' : '#0F172A'}
           />
-        ) : null}
+          <Text
+            style={[
+              styles.amazonFilterTxt,
+              activeFilterCount > 0 && styles.amazonFilterTxtActive,
+            ]}
+          >
+            Filters
+          </Text>
+          {activeFilterCount > 0 ? (
+            <View style={styles.filterBadge}>
+              <Text style={styles.filterBadgeTxt}>{activeFilterCount}</Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
       </View>
 
-      {/* Server-backed Search across ALL pages */}
-      <View style={styles.searchBar}>
-        <Ionicons name="search-outline" size={16} color="#64748B" />
-        <TextInput
-          value={searchQuery}
-          onChangeText={(txt) => onChangeSearch(txt, false)}
-          onSubmitEditing={() => onChangeSearch(searchQuery, true)}
-          returnKeyType="search"
-          placeholder="Search all pages by CategoryID, ProductName, Brand, Model, Color..."
-          placeholderTextColor="#94A3B8"
-          style={styles.searchInput}
-        />
-        {searchQuery ? (
-          <TouchableOpacity onPress={() => onChangeSearch('', true)}>
-            <Ionicons name="close-circle" size={17} color="#94A3B8" />
-          </TouchableOpacity>
-        ) : null}
-      </View>
+      {activeFilterCount > 0 ? (
+        <View style={styles.dateBadgeRow}>
+          {selectedCategory !== 'all' ? (
+            <TouchableOpacity onPress={() => onSelectCategory('all')} style={styles.dateFilterBadge}>
+              <Text style={styles.dateFilterBadgeText}>Category: {activeCategoryDef.label}</Text>
+              <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+            </TouchableOpacity>
+          ) : null}
+          {stockStatus !== 'all' && onChangeStockStatus ? (
+            <TouchableOpacity onPress={() => onChangeStockStatus('all')} style={styles.dateFilterBadge}>
+              <Text style={styles.dateFilterBadgeText}>Stock: {stockStatus.replace('_', ' ')}</Text>
+              <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+            </TouchableOpacity>
+          ) : null}
+          {sortBy !== 'newest' && onChangeSortBy ? (
+            <TouchableOpacity onPress={() => onChangeSortBy('newest')} style={styles.dateFilterBadge}>
+              <Text style={styles.dateFilterBadgeText}>Sort: {sortBy.replace('_', ' ')}</Text>
+              <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
+
+      <AmazonFilterModal
+        visible={filterOpen}
+        title="Filter Active Products"
+        sections={filterSections}
+        onApply={(next) => {
+          if (next.category) onSelectCategory(next.category as SellerSegmentFilter);
+          if (onChangeStockStatus && next.stockStatus) {
+            onChangeStockStatus(
+              next.stockStatus as 'all' | 'in_stock' | 'low_stock' | 'out_of_stock'
+            );
+          }
+          if (onChangeSortBy && next.sortBy) {
+            onChangeSortBy(
+              next.sortBy as 'newest' | 'price_asc' | 'price_desc' | 'stock_asc'
+            );
+          }
+        }}
+        onResetAll={() => {
+          onSelectCategory('all');
+          onChangeStockStatus?.('all');
+          onChangeSortBy?.('newest');
+          onClearAllFilters?.();
+        }}
+        onClose={() => setFilterOpen(false)}
+      />
 
       <View style={styles.tableFrame}>
         {loading ? (
@@ -866,9 +945,34 @@ const styles = StyleSheet.create({
   viewBtnText: { fontSize: 12, fontWeight: '700', color: '#475569' },
   viewBtnTextActive: { color: '#FFFFFF' },
 
-  dropdownRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  amazonToolbar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  amazonFilterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 40,
+    paddingHorizontal: 13,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+  },
+  amazonFilterBtnActive: { backgroundColor: '#F0FDFA', borderColor: '#0F766E' },
+  amazonFilterTxt: { fontSize: 12.5, fontWeight: '800', color: '#0F172A' },
+  amazonFilterTxtActive: { color: '#0F766E' },
+  filterBadge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#0F766E',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  filterBadgeTxt: { fontSize: 10.5, fontWeight: '800', color: '#FFFFFF' },
 
   searchBar: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -879,7 +983,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 40,
   },
-  searchInput: { flex: 1, fontSize: 13, color: COLORS.textPrimary },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 13, color: COLORS.textPrimary },
 
   loadingBox: { paddingVertical: 36, alignItems: 'center', gap: 10 },
   loadingText: { fontSize: 13, color: COLORS.textSecondary, fontWeight: '600' },

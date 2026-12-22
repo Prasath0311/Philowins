@@ -162,6 +162,38 @@ function createAdminService({
   checkHealth = checkDatabasesHealth,
   rulesStore = platformRulesStore,
 } = {}) {
+  const ADMIN_CACHE_TTL_MS = 15000;
+  const adminCache = new Map();
+  const adminInFlight = new Map();
+
+  const cached = async (key, fn, ttlMs = ADMIN_CACHE_TTL_MS) => {
+    const now = Date.now();
+    const hit = adminCache.get(key);
+    if (hit && hit.expiresAt > now) {
+      return hit.value;
+    }
+    if (adminInFlight.has(key)) {
+      return adminInFlight.get(key);
+    }
+    const promise = (async () => {
+      try {
+        const value = await fn();
+        adminCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+        return value;
+      } finally {
+        adminInFlight.delete(key);
+      }
+    })();
+    adminInFlight.set(key, promise);
+    return promise;
+  };
+
+  const clearAdminCache = () => {
+    adminCache.clear();
+  };
+
+  const getAllSellersCached = () => cached('raw:allSellers', () => repo.getAllSellersRaw());
+
   const summarizeOrderPacking = (packedLines, notPackedLines) => {
     if (packedLines > 0 && notPackedLines === 0) return 'Packed';
     if (packedLines > 0 && notPackedLines > 0) return 'Partially Packed';
@@ -223,6 +255,7 @@ function createAdminService({
 
     updateSettings(patch, actorEmail) {
       const updated = rulesStore.updateRules(patch, actorEmail || env.admin.email || 'admin');
+      clearAdminCache();
       return {
         updated: true,
         rules: updated,
@@ -231,6 +264,7 @@ function createAdminService({
 
     updateAdminProfile(patch, actorEmail) {
       const profile = rulesStore.updateAdminProfile(patch, actorEmail || env.admin.email || 'admin');
+      clearAdminCache();
       return {
         updated: true,
         profile,
@@ -238,9 +272,11 @@ function createAdminService({
     },
 
     async getDashboard({ period = 'daily', fromDate, toDate } = {}) {
+      const cacheKey = `dashboard:${period}:${fromDate || ''}:${toDate || ''}`;
+      return cached(cacheKey, async () => {
       const [raw, sellers, prodAggs, orderAggs] = await Promise.all([
         repo.getGlobalDashboardData({ period, fromDate, toDate }),
-        repo.getAllSellersRaw(),
+        getAllSellersCached(),
         repo.getProductAggregatesByOwner(),
         repo.getOrderAggregatesByOwner({ fromDate, toDate }),
       ]);
@@ -449,11 +485,14 @@ function createAdminService({
         topProducts,
         recentActivities: activities,
       };
+      });
     },
 
     async listSellers({ status = 'all', search = '', sortBy = 'newest', pageIndex = 1, pageSize = 20 } = {}) {
+      const cacheKey = `sellers:${status}:${search}:${sortBy}:${pageIndex}:${pageSize}`;
+      return cached(cacheKey, async () => {
       const [sellers, prodAggs, orderAggs] = await Promise.all([
-        repo.getAllSellersRaw(),
+        getAllSellersCached(),
         repo.getProductAggregatesByOwner(),
         repo.getOrderAggregatesByOwner(),
       ]);
@@ -554,6 +593,7 @@ function createAdminService({
         summary,
         items: items.slice(start, start + pageSize),
       };
+      });
     },
 
     async getSellerDetail(email) {
@@ -562,7 +602,7 @@ function createAdminService({
         repo.getProductAggregatesByOwner(),
         repo.getOrderAggregatesByOwner(),
         repo.getEarningsBreakdownRaw({ sellerEmail: email }),
-        repo.getAllSellersRaw(),
+        getAllSellersCached(),
       ]);
 
       if (!seller) {
@@ -649,6 +689,7 @@ function createAdminService({
       if (!updated) {
         throw new AppError(`Seller "${email}" not found.`, 404, 'SELLER_NOT_FOUND');
       }
+      clearAdminCache();
       return {
         email,
         activeStatus,
@@ -796,6 +837,7 @@ function createAdminService({
       }
       prodService?.invalidateProductImageCache?.(categoryId);
       prodService?.invalidateHomeCache?.();
+      clearAdminCache();
       return { categoryId, segment: cfg.segment, isActive, updated: true };
     },
 
@@ -826,6 +868,7 @@ function createAdminService({
     },
 
     async getCategories() {
+      return cached('categories', async () => {
       const raw = await repo.getCategoriesOverviewRaw();
       const taxonomyBySeg = { womens: [], mens: [], girls: [], boys: [] };
       for (const r of raw.taxonomyRows || []) {
@@ -884,6 +927,7 @@ function createAdminService({
         writeNote:
           'Categories are synchronized directly with your active storefront catalog listings in read-only mode.',
       };
+      });
     },
 
     async listOrders(query) {
@@ -1294,8 +1338,10 @@ function createAdminService({
     },
 
     async getEarnings({ fromDate, toDate, sellerEmail } = {}) {
+      const cacheKey = `earnings:${fromDate || ''}:${toDate || ''}:${sellerEmail || ''}`;
+      return cached(cacheKey, async () => {
       const [sellers, orderAggs, raw] = await Promise.all([
-        repo.getAllSellersRaw(),
+        getAllSellersCached(),
         repo.getOrderAggregatesByOwner({ fromDate, toDate }),
         repo.getEarningsBreakdownRaw({ fromDate, toDate, sellerEmail }),
       ]);
@@ -1422,6 +1468,7 @@ function createAdminService({
           amount: Number(m.LineAmount || 0),
         })),
       };
+      });
     },
 
     async getPromotions() {
@@ -1566,6 +1613,7 @@ function createAdminService({
     },
 
     async getNotifications() {
+      return cached('notifications', async () => {
       const signals = await repo.getNotificationsSignalsRaw();
       const alerts = [];
 
@@ -1623,6 +1671,7 @@ function createAdminService({
         },
         alerts,
       };
+      });
     },
 
     getAdminUsers() {

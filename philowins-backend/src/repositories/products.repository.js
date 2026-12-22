@@ -304,68 +304,102 @@ async function getProductDetailRaw(segmentCfg, categoryId) {
     return res.recordset?.[0] || null;
   }
 
-  const res = await pool
-    .request()
-    .input('CategoryID', sql.VarChar(20), categoryId)
-    .query(
-      `SELECT TOP 1
-              p.CategoryID, p.CategoryName, p.ProductName, p.BrandName, p.Material, p.Color,
-              p.Size, p.Pattern, p.Style, p.Price, p.Discount, p.FinalPrice, p.IsAvailable,
-              p.DateAdded, p.Description, p.IsActive, p.Gender, p.FitType, p.PantLength,
-              p.Sleevetype, p.Neckstyle, p.Closuretype, p.ProductID, p.OwnerEmailId,
-              p.Manufacturer, p.Packer, p.ItemWeight, p.IncludedComponents, p.GenericName,
-              p.XSSize, p.SSize, p.MSize, p.LSize, p.XLSize, p.XXLSize, p.XXXLSize, p.XXXXLSize,
-              p.StockQuantityForXSMALL, p.StockQuantityForSMALL, p.StockQuantityForMEDIUM,
-              p.StockQuantityForLARGE, p.StockQuantityForXTRALARGE,
-              p.StockQuantityFor2EXTRALARGE, p.StockQuantityFor3EXTRALARGE,
-              p.StockQuantityFor4EXTRALARGE,
-              ISNULL(imgs.hasImg1, 0) AS hasImg1,
-              ISNULL(imgs.hasImg2, 0) AS hasImg2,
-              ISNULL(imgs.hasImg3, 0) AS hasImg3,
-              ISNULL(imgs.hasImg4, 0) AS hasImg4,
-              ISNULL(imgs.hasImg5, 0) AS hasImg5
-       FROM dbo.[${prodTable}] p
-       OUTER APPLY (
-         SELECT
-           MAX(CASE WHEN DATALENGTH(img.img1) > 0 THEN 1 ELSE 0 END) AS hasImg1,
-           MAX(CASE WHEN DATALENGTH(img.img2) > 0 THEN 1 ELSE 0 END) AS hasImg2,
-           MAX(CASE WHEN DATALENGTH(img.img3) > 0 THEN 1 ELSE 0 END) AS hasImg3,
-           MAX(CASE WHEN DATALENGTH(img.img4) > 0 THEN 1 ELSE 0 END) AS hasImg4,
-           MAX(CASE WHEN DATALENGTH(img.img5) > 0 THEN 1 ELSE 0 END) AS hasImg5
-         FROM dbo.[${imgTable}] img WITH (NOLOCK)
-         WHERE LTRIM(RTRIM(img.CategoryID)) = LTRIM(RTRIM(p.CategoryID))
-       ) imgs
-       WHERE p.IsActive = 'Yes' AND LTRIM(RTRIM(p.CategoryID)) = LTRIM(RTRIM(@CategoryID));`
-    );
-  return res.recordset?.[0] || null;
+  try {
+    const res = await pool
+      .request()
+      .input('CategoryID', sql.VarChar(20), categoryId)
+      .query(
+        `SELECT TOP 1
+                p.CategoryID, p.CategoryName, p.ProductName, p.BrandName, p.Material, p.Color,
+                p.Size, p.Pattern, p.Style, p.Price, p.Discount, p.FinalPrice, p.IsAvailable,
+                p.DateAdded, p.Description, p.IsActive, p.Gender, p.FitType, p.PantLength,
+                p.Sleevetype, p.Neckstyle, p.Closuretype, p.ProductID, p.OwnerEmailId,
+                p.Manufacturer, p.Packer, p.ItemWeight, p.IncludedComponents, p.GenericName,
+                p.XSSize, p.SSize, p.MSize, p.LSize, p.XLSize, p.XXLSize, p.XXXLSize, p.XXXXLSize,
+                p.StockQuantityForXSMALL, p.StockQuantityForSMALL, p.StockQuantityForMEDIUM,
+                p.StockQuantityForLARGE, p.StockQuantityForXTRALARGE,
+                p.StockQuantityFor2EXTRALARGE, p.StockQuantityFor3EXTRALARGE,
+                p.StockQuantityFor4EXTRALARGE,
+                ISNULL(imgs.hasImg1, 0) AS hasImg1,
+                ISNULL(imgs.hasImg2, 0) AS hasImg2,
+                ISNULL(imgs.hasImg3, 0) AS hasImg3,
+                ISNULL(imgs.hasImg4, 0) AS hasImg4,
+                ISNULL(imgs.hasImg5, 0) AS hasImg5
+         FROM dbo.[${prodTable}] p
+         OUTER APPLY (
+           SELECT
+             MAX(CASE WHEN DATALENGTH(img.img1) > 0 THEN 1 ELSE 0 END) AS hasImg1,
+             MAX(CASE WHEN DATALENGTH(img.img2) > 0 THEN 1 ELSE 0 END) AS hasImg2,
+             MAX(CASE WHEN DATALENGTH(img.img3) > 0 THEN 1 ELSE 0 END) AS hasImg3,
+             MAX(CASE WHEN DATALENGTH(img.img4) > 0 THEN 1 ELSE 0 END) AS hasImg4,
+             MAX(CASE WHEN DATALENGTH(img.img5) > 0 THEN 1 ELSE 0 END) AS hasImg5
+           FROM dbo.[${imgTable}] img WITH (NOLOCK)
+           WHERE LTRIM(RTRIM(img.CategoryID)) = LTRIM(RTRIM(p.CategoryID))
+         ) imgs
+         WHERE p.IsActive = 'Yes' AND LTRIM(RTRIM(p.CategoryID)) = LTRIM(RTRIM(@CategoryID));`
+      );
+    return res.recordset?.[0] || null;
+  } catch (err) {
+    if (err?.number !== 208) throw err;
+    const res = await pool
+      .request()
+      .input('CategoryID', sql.VarChar(20), categoryId)
+      .query(
+        `SELECT TOP 1
+                p.CategoryID, p.CategoryName, p.ProductName, p.BrandName, p.Material, p.Color,
+                p.Size, p.Pattern, p.Style, p.Price, p.Discount, p.FinalPrice, p.IsAvailable,
+                p.DateAdded, p.Description, p.IsActive, p.Gender, p.FitType, p.PantLength,
+                p.Sleevetype, p.Neckstyle, p.Closuretype, p.ProductID, p.OwnerEmailId,
+                p.Manufacturer, p.Packer, p.ItemWeight, p.IncludedComponents, p.GenericName,
+                p.XSSize, p.SSize, p.MSize, p.LSize, p.XLSize, p.XXLSize, p.XXXLSize, p.XXXXLSize,
+                p.StockQuantityForXSMALL, p.StockQuantityForSMALL, p.StockQuantityForMEDIUM,
+                p.StockQuantityForLARGE, p.StockQuantityForXTRALARGE,
+                p.StockQuantityFor2EXTRALARGE, p.StockQuantityFor3EXTRALARGE,
+                p.StockQuantityFor4EXTRALARGE,
+                0 AS hasImg1, 0 AS hasImg2, 0 AS hasImg3, 0 AS hasImg4, 0 AS hasImg5
+         FROM dbo.[${prodTable}] p
+         WHERE p.IsActive = 'Yes' AND LTRIM(RTRIM(p.CategoryID)) = LTRIM(RTRIM(@CategoryID));`
+      );
+    return res.recordset?.[0] || null;
+  }
 }
 
 async function getProductImageBinaryBySlot(segmentCfg, categoryId, slot) {
   const pool = await ensureConnected(segmentCfg.database);
-  if (slot === 1) {
+  const safeSlot = Number(slot);
+  if (![1, 2, 3, 4, 5].includes(safeSlot)) return null;
+
+  if (safeSlot === 1) {
     const spName =
       segmentCfg.database === 'electronics' ? 'dbo.SP_GetElecronicsImage' : 'dbo.SP_GetCartImage';
-    const res = await pool.request().input('CategoryID', sql.VarChar(50), categoryId).execute(spName);
-    const row = res.recordset?.[0];
-    return row ? row.img1 || row.Img1 || null : null;
+    try {
+      const res = await pool.request().input('CategoryID', sql.VarChar(50), categoryId).execute(spName);
+      const row = res.recordset?.[0];
+      return row ? row.img1 || row.Img1 || null : null;
+    } catch (err) {
+      if (err?.number !== 2812 && err?.number !== 208) throw err;
+    }
   }
 
   // Strictly validated integer slot (1..5); column prefix differs only by casing (img vs Img)
-  const safeSlot = Number(slot);
-  if (![1, 2, 3, 4, 5].includes(safeSlot)) return null;
   const colName = segmentCfg.segment === 'electronics' ? `Img${safeSlot}` : `img${safeSlot}`;
   const imgTable = segmentCfg.imageTable;
-  const res = await pool
-    .request()
-    .input('CategoryID', sql.VarChar(50), categoryId)
-    .query(
-      `SELECT TOP 1 [${colName}] AS imgData
-       FROM dbo.[${imgTable}] WITH (NOLOCK)
-       WHERE LTRIM(RTRIM(CategoryID)) = LTRIM(RTRIM(@CategoryID))
-         AND [${colName}] IS NOT NULL
-         AND DATALENGTH([${colName}]) > 0;`
-    );
-  return res.recordset?.[0]?.imgData || null;
+  try {
+    const res = await pool
+      .request()
+      .input('CategoryID', sql.VarChar(50), categoryId)
+      .query(
+        `SELECT TOP 1 [${colName}] AS imgData
+         FROM dbo.[${imgTable}] WITH (NOLOCK)
+         WHERE LTRIM(RTRIM(CategoryID)) = LTRIM(RTRIM(@CategoryID))
+           AND [${colName}] IS NOT NULL
+           AND DATALENGTH([${colName}]) > 0;`
+      );
+    return res.recordset?.[0]?.imgData || null;
+  } catch (err) {
+    if (err?.number === 208) return null;
+    throw err;
+  }
 }
 
 async function getSlotOneImagesBatch(categoryIds = []) {
@@ -390,23 +424,24 @@ async function getSlotOneImagesBatch(categoryIds = []) {
     grouped.get(key).ids.push(id);
   }
 
-  await Promise.all(
-    Array.from(grouped.values()).map(async ({ database, imageTable, colName, ids }) => {
-      const pool = await ensureConnected(database);
-      for (let start = 0; start < ids.length; start += 50) {
-        const chunk = ids.slice(start, start + 50);
-        const req = pool.request();
-        const placeholders = chunk.map((id, i) => {
-          const p = `Id${i}`;
-          req.input(p, sql.VarChar(50), id);
-          return `@${p}`;
-        });
+  const sortedEntries = Array.from(grouped.values());
+  for (const { database, imageTable, colName, ids } of sortedEntries) {
+    const pool = await ensureConnected(database);
+    // Run small chunks of 3 sequentially (no DATALENGTH scan) so msnodesqlv8 LOB reads stay lightweight and never starve SQL Server memory
+    for (let start = 0; start < ids.length; start += 3) {
+      const chunk = ids.slice(start, start + 3);
+      const req = pool.request();
+      const placeholders = chunk.map((id, i) => {
+        const p = `Id${String(i).padStart(2, '0')}`;
+        req.input(p, sql.VarChar(50), id);
+        return `@${p}`;
+      });
+      try {
         const res = await req.query(
           `SELECT CategoryID, [${colName}] AS imgData
            FROM dbo.[${imageTable}] WITH (NOLOCK)
            WHERE CategoryID IN (${placeholders.join(', ')})
-             AND [${colName}] IS NOT NULL
-             AND DATALENGTH([${colName}]) > 0;`
+             AND [${colName}] IS NOT NULL;`
         );
         for (const row of res.recordset || []) {
           const key = String(row.CategoryID || '').trim().toUpperCase();
@@ -414,9 +449,12 @@ async function getSlotOneImagesBatch(categoryIds = []) {
             outMap.set(key, row.imgData);
           }
         }
+      } catch (err) {
+        if (err?.number === 208) break;
+        throw err;
       }
-    })
-  );
+    }
+  }
 
   return outMap;
 }
@@ -506,19 +544,31 @@ async function searchApparel(query, filters = {}) {
      OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;`
   );
   const rows = res.recordset || [];
-  if (rows.length > 0 || filters.returnPaged) {
+  if (rows.length > 0 || filters.returnPaged || filters.disableTypoFallback) {
     return filters.returnPaged
       ? { rows, totalRecords: Number(rows[0]?.TotalRecords || 0) }
       : rows;
   }
 
-  // Fallback to legacy SP only when exact SQL keyword search returns zero results (for SearchKeywords typo matching)
-  const spRes = await pool
+  // Lightweight metadata typo fallback using SearchKeywords (avoids slow image-cursor SP usp_Ecommerce_DeepSearch)
+  const kwRes = await pool
     .request()
     .input('SearchText', sql.NVarChar(100), trimmed)
-    .execute('dbo.usp_Ecommerce_DeepSearch');
-  const spRows = spRes.recordset || [];
-  return filters.returnPaged ? { rows: spRows, totalRecords: spRows.length } : spRows;
+    .query(
+      `SELECT TOP 1 Keyword
+       FROM dbo.SearchKeywords WITH (NOLOCK)
+       WHERE DIFFERENCE(Keyword, @SearchText) >= 3
+       ORDER BY DIFFERENCE(Keyword, @SearchText) DESC, ABS(LEN(Keyword) - LEN(@SearchText)) ASC;`
+    );
+  const corrected = kwRes.recordset?.[0]?.Keyword;
+  if (!corrected || corrected.toLowerCase() === trimmed.toLowerCase()) {
+    return filters.returnPaged ? { rows: [], totalRecords: 0 } : [];
+  }
+  return searchApparel(corrected, {
+    ...filters,
+    disableTypoFallback: true,
+    returnPaged: Boolean(filters.returnPaged),
+  });
 }
 
 async function searchElectronics(query, filters = {}) {

@@ -117,12 +117,16 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
             style={styles.iconBtn}
             accessibilityLabel="Shopping Cart"
           >
-            <Ionicons name="cart-outline" size={24} color={COLORS.textInverse} />
-            <BounceOnChange triggerKey={cartCount}>
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
-              </View>
-            </BounceOnChange>
+            <View style={styles.cartIconWrap}>
+              <Ionicons name="cart-outline" size={24} color={COLORS.textInverse} />
+              {cartCount > 0 ? (
+                <BounceOnChange triggerKey={cartCount} style={styles.badgeWrap}>
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
+                  </View>
+                </BounceOnChange>
+              ) : null}
+            </View>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -215,6 +219,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
+  cartIconWrap: {
+    position: 'relative',
+    width: 30,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeWrap: {
+    position: 'absolute',
+    top: -4,
+    right: -6,
+    zIndex: 2,
+  },
   accountBtn: {
     minHeight: 44,
     height: 44,
@@ -230,9 +247,6 @@ const styles = StyleSheet.create({
     maxWidth: 96,
   },
   badge: {
-    position: 'absolute',
-    top: 2,
-    right: -1,
     minWidth: 18,
     height: 18,
     borderRadius: 9,
@@ -240,11 +254,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
+    borderWidth: 1.5,
+    borderColor: COLORS.charcoalDark,
   },
   badgeText: {
     color: COLORS.textPrimary,
     fontSize: 10,
     fontWeight: '900',
+    lineHeight: 12,
   },
   searchWrapper: {
     paddingHorizontal: SPACING.md,

@@ -1,26 +1,62 @@
-import axios from 'axios';
-import { Platform } from 'react-native';
+import axios, { AxiosRequestConfig } from 'axios';
+import { NativeModules, Platform } from 'react-native';
 import { getStorageItem } from '../utils/storage';
 import { connection } from './connection';
 
 export const AUTH_TOKEN_KEY = 'philowins_seller_auth_token';
 export const AUTH_USER_KEY = 'philowins_seller_auth_user';
 
+function isLanOrLocalHost(host: string): boolean {
+  if (!host) return false;
+  if (host === 'localhost' || host === '127.0.0.1' || host === '10.0.2.2') return true;
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+}
+
+function getMetroScriptHost(): string | null {
+  try {
+    const scriptURL = NativeModules?.SourceCode?.scriptURL as string | undefined;
+    if (!scriptURL) return null;
+    const parsed = new URL(scriptURL);
+    return isLanOrLocalHost(parsed.hostname) ? parsed.hostname : null;
+  } catch {
+    return null;
+  }
+}
+
 function resolveApiBaseUrl(): string {
   const configured =
     process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:5000/api/v1';
 
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    if (process.env.EXPO_PUBLIC_WEB_API_URL) {
-      return process.env.EXPO_PUBLIC_WEB_API_URL;
-    }
+    const webConfigured = process.env.EXPO_PUBLIC_WEB_API_URL || configured;
     const browserHost = window.location?.hostname;
-    if (browserHost === 'localhost' || browserHost === '127.0.0.1') {
+    if (browserHost) {
+      try {
+        const parsed = new URL(webConfigured);
+        if (
+          parsed.hostname === 'localhost' ||
+          parsed.hostname === '127.0.0.1' ||
+          parsed.hostname === '10.0.2.2'
+        ) {
+          return `${parsed.protocol}//${browserHost}:${parsed.port || '5000'}${parsed.pathname}`;
+        }
+      } catch {
+        return `http://${browserHost}:5000/api/v1`;
+      }
+    }
+    return webConfigured;
+  }
+
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    const metroHost = getMetroScriptHost();
+    if (metroHost && metroHost !== 'localhost' && metroHost !== '127.0.0.1') {
       try {
         const parsed = new URL(configured);
-        return `${parsed.protocol}//${browserHost}:${parsed.port || '5000'}${parsed.pathname}`;
+        if (isLanOrLocalHost(parsed.hostname)) {
+          return `${parsed.protocol}//${metroHost}:${parsed.port || '5000'}${parsed.pathname}`;
+        }
       } catch {
-        return 'http://localhost:5000/api/v1';
+        return `http://${metroHost}:5000/api/v1`;
       }
     }
   }
@@ -88,7 +124,7 @@ function normalizeResponseMediaUrls(value: unknown): unknown {
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 20000,
+  timeout: 30000,
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -119,10 +155,31 @@ apiClient.interceptors.response.use(
     }
     return response;
   },
-  (error) => {
-    if (!error?.response) {
+  async (error) => {
+    const config = error?.config as (AxiosRequestConfig & { _retryCount?: number }) | undefined;
+    const method = String(config?.method || 'get').toLowerCase();
+    const isTimeout =
+      error?.code === 'ECONNABORTED' ||
+      /timeout/i.test(String(error?.message || ''));
+    const isTransientStatus =
+      error?.response?.status === 502 ||
+      error?.response?.status === 503 ||
+      error?.response?.status === 504;
+
+    if (
+      config &&
+      method === 'get' &&
+      (!error?.response || isTransientStatus) &&
+      (config._retryCount ?? 0) < 1
+    ) {
+      config._retryCount = (config._retryCount ?? 0) + 1;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return apiClient.request(config);
+    }
+
+    if (!error?.response && !isTimeout) {
       connection.reportUnreachable();
-    } else {
+    } else if (error?.response) {
       connection.reportReachable();
     }
     if (error?.response?.status === 401 && onUnauthorizedCallback) {
@@ -146,9 +203,11 @@ apiClient.interceptors.response.use(
     const serverMsg =
       detailSummary
         ? `${rawMsg}\n${detailSummary}`
-        : !error?.response
-          ? `${rawMsg} (Could not reach ${API_BASE_URL}. Ensure backend server is running and reachable.)`
-          : rawMsg;
+        : isTimeout
+          ? 'Request timed out while waiting for Philowins server. The server may be busy — please try again.'
+          : !error?.response
+            ? `${rawMsg} (Could not reach ${API_BASE_URL}. Ensure backend server is running and reachable.)`
+            : rawMsg;
 
     const wrapped = new Error(serverMsg) as Error & {
       code?: string;

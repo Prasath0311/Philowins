@@ -177,19 +177,19 @@ export function TableFrame({
           </label>
         </div>
         <div className="pager-btns">
-          <button disabled={loading || pageIndex <= 1} onClick={() => onPageChange(1)}>
+          <button className="pager-nav-btn" disabled={loading || pageIndex <= 1} onClick={() => onPageChange(1)}>
             First
           </button>
-          <button disabled={loading || pageIndex <= 1} onClick={() => onPageChange(pageIndex - 1)}>
-            Prev
+          <button className="pager-nav-btn" disabled={loading || pageIndex <= 1} onClick={() => onPageChange(pageIndex - 1)}>
+            ‹ Prev
           </button>
           <span className="pager-page">
-            Page {pageIndex} / {totalPages}
+            {pageIndex} of {totalPages}
           </span>
-          <button disabled={loading || pageIndex >= totalPages} onClick={() => onPageChange(pageIndex + 1)}>
-            Next
+          <button className="pager-nav-btn pager-nav-primary" disabled={loading || pageIndex >= totalPages} onClick={() => onPageChange(pageIndex + 1)}>
+            Next ›
           </button>
-          <button disabled={loading || pageIndex >= totalPages} onClick={() => onPageChange(totalPages)}>
+          <button className="pager-nav-btn" disabled={loading || pageIndex >= totalPages} onClick={() => onPageChange(totalPages)}>
             Last
           </button>
         </div>

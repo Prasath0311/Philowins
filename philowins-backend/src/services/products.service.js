@@ -156,14 +156,45 @@ function createProductsService({ repo = productsRepository } = {}) {
   let publicHomeCache = null;
   let publicHomeCachedAt = 0;
   let homeRefreshInFlight = null;
-  const HOME_CACHE_TTL_MS = 15 * 1000;
+  const HOME_CACHE_TTL_MS = 30 * 1000;
 
   const imageCache = new Map();
   const inFlightImages = new Map();
+  let prewarmQueue = Promise.resolve();
   const lookupCache = new Map();
+  const queryCache = new Map();
+  const queryInFlight = new Map();
   const IMAGE_CACHE_MAX = 1500;
   const IMAGE_CACHE_TTL_MS = 10 * 60 * 1000;
   const LOOKUP_CACHE_TTL_MS = 60 * 1000;
+  const QUERY_CACHE_TTL_MS = 10 * 1000;
+  const QUERY_CACHE_MAX = 100;
+
+  async function cachedQuery(key, fn) {
+    const now = Date.now();
+    const hit = queryCache.get(key);
+    if (hit && hit.expiresAt > now) {
+      return hit.value;
+    }
+    if (queryInFlight.has(key)) {
+      return queryInFlight.get(key);
+    }
+    const promise = (async () => {
+      try {
+        const value = await fn();
+        if (queryCache.size >= QUERY_CACHE_MAX) {
+          const oldest = queryCache.keys().next().value;
+          if (oldest) queryCache.delete(oldest);
+        }
+        queryCache.set(key, { value, expiresAt: Date.now() + QUERY_CACHE_TTL_MS });
+        return value;
+      } finally {
+        queryInFlight.delete(key);
+      }
+    })();
+    queryInFlight.set(key, promise);
+    return promise;
+  }
 
   async function refreshHomePayload() {
     if (homeRefreshInFlight) {
@@ -257,7 +288,10 @@ function createProductsService({ repo = productsRepository } = {}) {
   }
 
   async function buildBaseHomePayload() {
-    if (publicHomeCache && Date.now() - publicHomeCachedAt < HOME_CACHE_TTL_MS) {
+    if (publicHomeCache) {
+      if (Date.now() - publicHomeCachedAt >= HOME_CACHE_TTL_MS && !homeRefreshInFlight) {
+        refreshHomePayload().catch(() => {});
+      }
       return publicHomeCache;
     }
     return refreshHomePayload();
@@ -280,34 +314,52 @@ function createProductsService({ repo = productsRepository } = {}) {
 
       const page = Number(query.page || 1);
       const pageSize = Number(query.pageSize || 20);
-      const { rows, totalRecords } = await repo.getSegmentProducts({
-        segmentCfg: cfg,
-        categoryName: query.categoryName,
-        gender: query.gender,
-        productName: query.productName,
-        productList: query.productList,
-        search: query.search ?? query.q,
-        brandName: query.brandName,
-        color: query.color,
-        minPrice: query.minPrice,
-        maxPrice: query.maxPrice,
-        inStockOnly: query.inStockOnly,
-        sortBy: query.sortBy,
+      const cacheKey = `seg:${cfg.segment}:${JSON.stringify({
+        categoryName: query.categoryName || '',
+        gender: query.gender || '',
+        productName: query.productName || '',
+        productList: query.productList || '',
+        search: query.search ?? query.q ?? '',
+        brandName: query.brandName || '',
+        color: query.color || '',
+        minPrice: query.minPrice ?? '',
+        maxPrice: query.maxPrice ?? '',
+        inStockOnly: query.inStockOnly ?? '',
+        sortBy: query.sortBy || 'newest',
         page,
         pageSize,
+      })}`;
+
+      return cachedQuery(cacheKey, async () => {
+        const { rows, totalRecords } = await repo.getSegmentProducts({
+          segmentCfg: cfg,
+          categoryName: query.categoryName,
+          gender: query.gender,
+          productName: query.productName,
+          productList: query.productList,
+          search: query.search ?? query.q,
+          brandName: query.brandName,
+          color: query.color,
+          minPrice: query.minPrice,
+          maxPrice: query.maxPrice,
+          inStockOnly: query.inStockOnly,
+          sortBy: query.sortBy,
+          page,
+          pageSize,
+        });
+
+        const items = rows.map((row) => normalizeCard(row, cfg.segment));
+        this.prewarmSlotOneImages(items.map((i) => i.categoryId));
+
+        return {
+          segment: cfg.segment,
+          page,
+          pageSize,
+          totalRecords,
+          totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
+          items,
+        };
       });
-
-      const items = rows.map((row) => normalizeCard(row, cfg.segment));
-      this.prewarmSlotOneImages(items.map((i) => i.categoryId));
-
-      return {
-        segment: cfg.segment,
-        page,
-        pageSize,
-        totalRecords,
-        totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
-        items,
-      };
     },
 
     async search({
@@ -321,6 +373,8 @@ function createProductsService({ repo = productsRepository } = {}) {
       page = 1,
       pageSize = 20,
     }) {
+      const cacheKey = `search:${q || ''}:${segment}:${categoryName || ''}:${minPrice ?? ''}:${maxPrice ?? ''}:${inStockOnly ?? ''}:${sortBy}:${page}:${pageSize}`;
+      return cachedQuery(cacheKey, async () => {
       const wantPaged = page > 1 || categoryName || minPrice !== undefined || maxPrice !== undefined || inStockOnly !== undefined;
       const singleTableSeg = ['womens', 'mens', 'girls', 'boys'].includes(segment) ? segment : null;
       const filtersBase = {
@@ -406,6 +460,7 @@ function createProductsService({ repo = productsRepository } = {}) {
         count: totalRecords,
         items: merged,
       };
+      });
     },
 
     async getProductDetail(categoryId) {
@@ -531,7 +586,7 @@ function createProductsService({ repo = productsRepository } = {}) {
 
     async warmHomeCache() {
       const home = await refreshHomePayload();
-      // Pre-warm slot-1 images for bentos, electronics, and carousels in bounded batches
+      // Pre-warm above-the-fold slot-1 images in small chunks without flooding startup SQL pools
       const ids = [];
       const seen = new Set();
       const collect = (list) => {
@@ -544,10 +599,23 @@ function createProductsService({ repo = productsRepository } = {}) {
       };
       for (const bento of home.bentoSections || []) collect(bento.items);
       collect(home.electronicsShowcase?.items);
-      for (const car of home.carousels || []) collect(car.items);
 
-      for (let i = 0; i < ids.length; i += 8) {
-        await Promise.allSettled(ids.slice(i, i + 8).map((id) => this.getProductImageBinary(id, 1)));
+      const topIds = ids.slice(0, 16);
+      if (typeof repo.getSlotOneImagesBatch === 'function') {
+        const warmTask = prewarmQueue
+          .catch(() => {})
+          .then(async () => {
+            const imgMap = await repo.getSlotOneImagesBatch(topIds);
+            for (const id of topIds) {
+              const raw = imgMap?.get(id.toUpperCase());
+              if (raw) this.setCachedImageValue(`${id.toUpperCase()}_1`, raw);
+            }
+          })
+          .catch(() => {});
+        prewarmQueue = warmTask.then(() => undefined);
+        await warmTask;
+      } else if (topIds.length) {
+        await Promise.allSettled(topIds.slice(0, 6).map((id) => this.getProductImageBinary(id, 1)));
       }
       return home;
     },
@@ -566,6 +634,7 @@ function createProductsService({ repo = productsRepository } = {}) {
       publicHomeCachedAt = 0;
       homeRefreshInFlight = null;
       lookupCache.clear();
+      queryCache.clear();
     },
 
     invalidateHomeCache() {
@@ -573,6 +642,7 @@ function createProductsService({ repo = productsRepository } = {}) {
       publicHomeCachedAt = 0;
       homeRefreshInFlight = null;
       lookupCache.clear();
+      queryCache.clear();
     },
 
     setCachedImageValue(cacheKey, raw) {
@@ -605,11 +675,13 @@ function createProductsService({ repo = productsRepository } = {}) {
         if (inFlightImages.has(cacheKey)) continue;
         missingIds.push(cleanId);
       }
-      const uniqueMissing = Array.from(new Set(missingIds));
+      // Keep background batch prewarm small (visible first 6 cards) and strictly serialized so msnodesqlv8 never stalls interactive queries
+      const uniqueMissing = Array.from(new Set(missingIds)).slice(0, 6);
       if (!uniqueMissing.length) return;
 
-      const batchPromise = repo
-        .getSlotOneImagesBatch(uniqueMissing)
+      const batchPromise = prewarmQueue
+        .catch(() => {})
+        .then(() => repo.getSlotOneImagesBatch(uniqueMissing))
         .then((imgMap) => {
           const out = new Map();
           for (const id of uniqueMissing) {
@@ -621,6 +693,8 @@ function createProductsService({ repo = productsRepository } = {}) {
           return out;
         })
         .catch(() => new Map());
+
+      prewarmQueue = batchPromise.then(() => undefined);
 
       for (const id of uniqueMissing) {
         const cacheKey = `${id.toUpperCase()}_1`;

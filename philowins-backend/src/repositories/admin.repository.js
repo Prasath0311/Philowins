@@ -191,17 +191,7 @@ async function getGlobalDashboardData({ period = 'daily', fromDate = null, toDat
       ? 'CONVERT(varchar(10), DATEADD(week, DATEDIFF(week, 0, CreatedOn), 0), 23)'
       : 'CONVERT(varchar(10), CreatedOn, 23)';
 
-  const [
-    mainCountsRes,
-    elecCountsRes,
-    cartSummaryRes,
-    orderHeaderSummaryRes,
-    trendRes,
-    topProductsRes,
-    recentOrdersRes,
-    recentAccountsRes,
-    recentRatingsRes,
-  ] = await Promise.all([
+  const [mainRes, elecCountsRes, cartRes] = await Promise.all([
     mainPool.request().query(
       `SELECT
          (SELECT COUNT(1) FROM dbo.AccountforCustomer WITH (NOLOCK)) AS TotalCustomers,
@@ -209,7 +199,19 @@ async function getGlobalDashboardData({ period = 'daily', fromDate = null, toDat
          (SELECT COUNT(1) FROM dbo.AccountforSeller WITH (NOLOCK)) AS TotalSellers,
          (SELECT COUNT(1) FROM dbo.AccountforSeller WITH (NOLOCK) WHERE ActiveStatus = 'ACTIVE') AS ActiveSellers,
          (SELECT COUNT(1) FROM dbo.AccountforSeller WITH (NOLOCK) WHERE ISNULL(ActiveStatus, '') <> 'ACTIVE') AS InactiveSellers,
-         (SELECT COUNT(1) FROM dbo.ProductRatings WITH (NOLOCK)) AS TotalReviews;`
+         (SELECT COUNT(1) FROM dbo.ProductRatings WITH (NOLOCK)) AS TotalReviews;
+
+       SELECT TOP 5 'seller_signup' AS Kind, id, UserName AS Title, Emailid AS Actor, Acc_CreatedDate AS Timestamp, ActiveStatus AS Status
+       FROM dbo.AccountforSeller WITH (NOLOCK)
+       ORDER BY id DESC;
+
+       SELECT TOP 5 'customer_signup' AS Kind, id, Emailid AS Title, Mobile AS Actor, Acc_CreateDate AS Timestamp, IsActive AS Status
+       FROM dbo.AccountforCustomer WITH (NOLOCK)
+       ORDER BY id DESC;
+
+       SELECT TOP 5 Id, ProductId, RatingValue, ReviewMessage, ReviewCustomerEmailid, CreatedDate
+       FROM dbo.ProductRatings WITH (NOLOCK)
+       ORDER BY Id DESC;`
     ),
     elecPool.request().query(
       `SELECT
@@ -218,19 +220,18 @@ async function getGlobalDashboardData({ period = 'daily', fromDate = null, toDat
        FROM dbo.ElectronicsProducts WITH (NOLOCK)
        WHERE UPPER(LTRIM(RTRIM(ISNULL(IsActive, '')))) <> 'DELETED';`
     ),
-    cartPool.request().query(
-      `SELECT
-         COUNT(1) AS ActiveCartLines,
-         ISNULL(SUM(TRY_CONVERT(INT, Quantity)), 0) AS ActiveCartUnits
-       FROM dbo.CartforallCustomers WITH (NOLOCK)
-       WHERE ISNULL(PaymentStatus, 'Nill') = 'Nill';`
-    ),
     cartPool
       .request()
       .input('FromDate', sql.VarChar(10), fromDate)
       .input('ToDate', sql.VarChar(10), toDate)
       .query(
-        `WITH OrderHdr AS (
+        `SELECT
+           COUNT(1) AS ActiveCartLines,
+           ISNULL(SUM(TRY_CONVERT(INT, Quantity)), 0) AS ActiveCartUnits
+         FROM dbo.CartforallCustomers WITH (NOLOCK)
+         WHERE ISNULL(PaymentStatus, 'Nill') = 'Nill';
+
+         ;WITH OrderHdr AS (
            SELECT
              OrderId,
              MAX(CASE WHEN PaymentStatus = 'PAID' THEN 3 WHEN PaymentStatus = 'ACTIVE' THEN 2 ELSE 1 END) AS StatusRank,
@@ -260,14 +261,9 @@ async function getGlobalDashboardData({ period = 'daily', fromDate = null, toDat
            SUM(CASE WHEN StatusRank = 3 THEN ItemsSubtotal ELSE 0 END) AS PaidItemSales,
            SUM(CASE WHEN StatusRank = 2 THEN OrderTotal ELSE 0 END) AS LegacyActiveTotalSales,
            SUM(CASE WHEN StatusRank = 1 THEN OrderTotal ELSE 0 END) AS PendingOrderTotalValue
-         FROM OrderHdr;`
-      ),
-    cartPool
-      .request()
-      .input('FromDate', sql.VarChar(10), fromDate)
-      .input('ToDate', sql.VarChar(10), toDate)
-      .query(
-        `WITH OrderBuckets AS (
+         FROM OrderHdr;
+
+         ;WITH OrderBuckets AS (
            SELECT
              ${bucketExpr} AS Bucket,
              OrderId,
@@ -293,14 +289,9 @@ async function getGlobalDashboardData({ period = 'daily', fromDate = null, toDat
            SUM(CASE WHEN StatusRank = 1 THEN OrderTotal ELSE 0 END) AS PendingSales
          FROM OrderBuckets
          GROUP BY Bucket
-         ORDER BY Bucket DESC;`
-      ),
-    cartPool
-      .request()
-      .input('FromDate', sql.VarChar(10), fromDate)
-      .input('ToDate', sql.VarChar(10), toDate)
-      .query(
-        `SELECT TOP 10
+         ORDER BY Bucket DESC;
+
+         SELECT TOP 10
            ProductId,
            MAX(ProductTitle) AS ProductTitle,
            MAX(NULLIF(LTRIM(RTRIM(ProductOwnerEmailId)), '')) AS OwnerEmail,
@@ -312,44 +303,30 @@ async function getGlobalDashboardData({ period = 'daily', fromDate = null, toDat
          WHERE (@FromDate IS NULL OR CAST(CreatedOn AS DATE) >= CONVERT(DATE, @FromDate, 23))
            AND (@ToDate IS NULL OR CAST(CreatedOn AS DATE) <= CONVERT(DATE, @ToDate, 23))
          GROUP BY ProductId
-         ORDER BY SUM(CASE WHEN PaymentStatus = 'PAID' THEN ISNULL(Amount, 0) ELSE 0 END) DESC, UnitsSold DESC;`
+         ORDER BY SUM(CASE WHEN PaymentStatus = 'PAID' THEN ISNULL(Amount, 0) ELSE 0 END) DESC, UnitsSold DESC;
+
+         SELECT TOP 8 OrderId, MAX(CreatedOn) AS CreatedOn, MAX(PaymentStatus) AS PaymentStatus,
+                MAX(PaymentMode) AS PaymentMode, MAX(DeliveryCustomerName) AS DeliveryCustomerName,
+                MAX(CustomerPhone) AS CustomerPhone, SUM(ISNULL(Amount, 0)) AS ItemsSubtotal,
+                COALESCE(NULLIF(MAX(TRY_CONVERT(DECIMAL(18, 2), TotalAmount)), 0), SUM(ISNULL(Amount, 0))) AS OrderTotal,
+                COUNT(1) AS ItemCount
+         FROM dbo.OrderPaymentsConfirmation WITH (NOLOCK)
+         GROUP BY OrderId
+         ORDER BY MAX(CreatedOn) DESC;`
       ),
-    cartPool.request().query(
-      `SELECT TOP 8 OrderId, MAX(CreatedOn) AS CreatedOn, MAX(PaymentStatus) AS PaymentStatus,
-              MAX(PaymentMode) AS PaymentMode, MAX(DeliveryCustomerName) AS DeliveryCustomerName,
-              MAX(CustomerPhone) AS CustomerPhone, SUM(ISNULL(Amount, 0)) AS ItemsSubtotal,
-              COALESCE(NULLIF(MAX(TRY_CONVERT(DECIMAL(18, 2), TotalAmount)), 0), SUM(ISNULL(Amount, 0))) AS OrderTotal,
-              COUNT(1) AS ItemCount
-       FROM dbo.OrderPaymentsConfirmation WITH (NOLOCK)
-       GROUP BY OrderId
-       ORDER BY MAX(CreatedOn) DESC;`
-    ),
-    mainPool.request().query(
-      `SELECT TOP 5 'seller_signup' AS Kind, id, UserName AS Title, Emailid AS Actor, Acc_CreatedDate AS Timestamp, ActiveStatus AS Status
-       FROM dbo.AccountforSeller WITH (NOLOCK)
-       ORDER BY id DESC;
-       SELECT TOP 5 'customer_signup' AS Kind, id, Emailid AS Title, Mobile AS Actor, Acc_CreateDate AS Timestamp, IsActive AS Status
-       FROM dbo.AccountforCustomer WITH (NOLOCK)
-       ORDER BY id DESC;`
-    ),
-    mainPool.request().query(
-      `SELECT TOP 5 Id, ProductId, RatingValue, ReviewMessage, ReviewCustomerEmailid, CreatedDate
-       FROM dbo.ProductRatings WITH (NOLOCK)
-       ORDER BY Id DESC;`
-    ),
   ]);
 
   return {
-    mainCounts: mainCountsRes.recordset?.[0] || {},
+    mainCounts: mainRes.recordsets?.[0]?.[0] || {},
     elecCounts: elecCountsRes.recordset?.[0] || {},
-    cartSummary: cartSummaryRes.recordset?.[0] || {},
-    orderSummary: orderHeaderSummaryRes.recordset?.[0] || {},
-    salesTrend: (trendRes.recordset || []).slice().reverse(),
-    topProducts: topProductsRes.recordset || [],
-    recentOrders: recentOrdersRes.recordset || [],
-    recentSellers: recentAccountsRes.recordsets?.[0] || [],
-    recentCustomers: recentAccountsRes.recordsets?.[1] || [],
-    recentRatings: recentRatingsRes.recordset || [],
+    cartSummary: cartRes.recordsets?.[0]?.[0] || {},
+    orderSummary: cartRes.recordsets?.[1]?.[0] || {},
+    salesTrend: (cartRes.recordsets?.[2] || []).slice().reverse(),
+    topProducts: cartRes.recordsets?.[3] || [],
+    recentOrders: cartRes.recordsets?.[4] || [],
+    recentSellers: mainRes.recordsets?.[1] || [],
+    recentCustomers: mainRes.recordsets?.[2] || [],
+    recentRatings: mainRes.recordsets?.[3] || [],
   };
 }
 
@@ -726,7 +703,7 @@ async function getCategoriesOverviewRaw() {
     ensureConnected('electronics'),
   ]);
 
-  const [taxRes, skuRes, attrRes, elecCatRes] = await Promise.all([
+  const [mainRes, elecCatRes] = await Promise.all([
     mainPool.request().query(
       `SELECT 'womens' AS Seg, id, ProductListandName AS Name, Productid AS Code FROM dbo.ProductListforwomens WITH (NOLOCK)
        UNION ALL
@@ -734,10 +711,9 @@ async function getCategoriesOverviewRaw() {
        UNION ALL
        SELECT 'girls' AS Seg, id, ProductListandName AS Name, Productid AS Code FROM dbo.ProductListforFemaleKids WITH (NOLOCK)
        UNION ALL
-       SELECT 'boys' AS Seg, id, ProductListandName AS Name, Productid AS Code FROM dbo.ProductListforMaleKids WITH (NOLOCK);`
-    ),
-    mainPool.request().query(
-      `WITH AllSkus AS (
+       SELECT 'boys' AS Seg, id, ProductListandName AS Name, Productid AS Code FROM dbo.ProductListforMaleKids WITH (NOLOCK);
+
+       ;WITH AllSkus AS (
          SELECT 'womens' AS Seg, CategoryName, ProductName, IsActive, ${APPAREL_STOCK_EXPR} AS Stock FROM dbo.InsertProductListforWoMens WITH (NOLOCK)
          UNION ALL
          SELECT 'mens' AS Seg, CategoryName, ProductName, IsActive, ${APPAREL_STOCK_EXPR} AS Stock FROM dbo.InsertProductListforMens WITH (NOLOCK)
@@ -755,10 +731,9 @@ async function getCategoriesOverviewRaw() {
               SUM(Stock) AS TotalStock
        FROM AllSkus
        WHERE UPPER(LTRIM(RTRIM(ISNULL(IsActive, '')))) <> 'DELETED'
-       GROUP BY Seg, LTRIM(RTRIM(ISNULL(CategoryName, ''))), LTRIM(RTRIM(ISNULL(ProductName, '')));`
-    ),
-    mainPool.request().query(
-      `SELECT 'Color' AS Name, COUNT(1) AS Total FROM dbo.Color WITH (NOLOCK)
+       GROUP BY Seg, LTRIM(RTRIM(ISNULL(CategoryName, ''))), LTRIM(RTRIM(ISNULL(ProductName, '')));
+
+       SELECT 'Color' AS Name, COUNT(1) AS Total FROM dbo.Color WITH (NOLOCK)
        UNION ALL SELECT 'Materials', COUNT(1) FROM dbo.Materials WITH (NOLOCK)
        UNION ALL SELECT 'FitType', COUNT(1) FROM dbo.FitType WITH (NOLOCK)
        UNION ALL SELECT 'Length', COUNT(1) FROM dbo.Length WITH (NOLOCK)
@@ -789,10 +764,10 @@ async function getCategoriesOverviewRaw() {
   ]);
 
   return {
-    taxonomyRows: taxRes.recordset || [],
-    apparelGroups: skuRes.recordset || [],
+    taxonomyRows: mainRes.recordsets?.[0] || [],
+    apparelGroups: mainRes.recordsets?.[1] || [],
     electronicsGroups: elecCatRes.recordset || [],
-    attributeCounts: attrRes.recordset || [],
+    attributeCounts: mainRes.recordsets?.[2] || [],
   };
 }
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -20,7 +20,7 @@ import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import { StatusChip, Timeline } from '../../ui';
 import { SmartProductImage } from '../common/SmartProductImage';
 import { buildOrderTimeline, getOrderStatusChip } from '../../utils/orderTimeline';
-import { FilterDropdown } from './FilterDropdown';
+import { AmazonFilterModal, type SellerFilterSection } from './AmazonFilterModal';
 import { PaginationBar } from './PaginationBar';
 
 export type OrderPageMode = 'confirm' | 'pending';
@@ -154,6 +154,8 @@ interface SellerOrdersTableSectionProps {
   onChangePage: (nextPage: number) => void;
   onChangePageSize?: (nextSize: number) => void;
   onChangeSearch: (next: string, immediate?: boolean) => void;
+  onOpenDatePicker?: () => void;
+  onSelectDate?: (isoDate: string | null) => void;
   onRefresh?: () => void;
   onClearDateFilter?: () => void;
   onClearAllFilters?: () => void;
@@ -182,6 +184,8 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
   onChangePage,
   onChangePageSize,
   onChangeSearch,
+  onOpenDatePicker,
+  onSelectDate,
   onRefresh,
   onClearDateFilter,
   onClearAllFilters,
@@ -190,6 +194,7 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
   const { isTablet } = useResponsiveLayout();
   const [viewMode, setViewMode] = useState<'auto' | 'table' | 'cards'>('auto');
   const [selectedOrder, setSelectedOrder] = useState<OrderLineItem | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [tableBodyHeight, setTableBodyHeight] = useState<number>(0);
   const [tableHeaderHeight, setTableHeaderHeight] = useState<number>(38);
 
@@ -198,6 +203,58 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
     viewMode === 'auto' ? (isTablet ? 'table' : 'cards') : viewMode;
   const columns = isConfirm ? SUMMARY_CONFIRM_COLUMNS : SUMMARY_PENDING_COLUMNS;
   const accentColor = isConfirm ? '#1E8449' : '#B93822';
+
+  const filterSections = useMemo<SellerFilterSection[]>(() => {
+    const secs: SellerFilterSection[] = [];
+    if (isConfirm) {
+      secs.push({
+        key: 'confirmSubFilter',
+        title: 'Packing Status',
+        value: confirmSubFilter,
+        options: [
+          { id: 'confirmed', label: 'All Confirmed' },
+          { id: 'not_packed', label: 'Need Packing' },
+          { id: 'packed', label: 'Packed' },
+          { id: 'all_paid', label: 'Paid Details' },
+        ],
+      });
+    }
+    if (onChangePaymentMode) {
+      secs.push({
+        key: 'paymentMode',
+        title: 'Payment Mode',
+        value: paymentMode,
+        options: [
+          { id: 'all', label: 'All Modes' },
+          { id: 'cash', label: 'Cash (COD)' },
+          { id: 'UPI', label: 'UPI' },
+          { id: 'UPI_CREDIT_CARD', label: 'Card / UPI' },
+        ],
+      });
+    }
+    if (onChangeSortBy) {
+      secs.push({
+        key: 'sortBy',
+        title: 'Sort Orders By',
+        value: sortBy,
+        options: [
+          { id: 'newest', label: 'Newest First' },
+          { id: 'oldest', label: 'Oldest First' },
+          { id: 'amount_desc', label: 'Amount: High to Low' },
+          { id: 'amount_asc', label: 'Amount: Low to High' },
+        ],
+      });
+    }
+    return secs;
+  }, [isConfirm, confirmSubFilter, paymentMode, sortBy, onChangePaymentMode, onChangeSortBy]);
+
+  const activeFilterCount =
+    (isConfirm && confirmSubFilter !== 'confirmed' ? 1 : 0) +
+    (activeDateFilter ? 1 : 0) +
+    (paymentMode !== 'all' ? 1 : 0) +
+    (sortBy !== 'newest' ? 1 : 0);
+
+  const hasAnyActiveFilter = activeFilterCount > 0 || Boolean(activeSearchQuery);
 
   const renderPackingButton = (item: OrderLineItem, compact = false) => {
     const packed = isRowPacked(item);
@@ -302,123 +359,8 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
 
   return (
     <View style={styles.card}>
-      {/* Unified Header Row */}
-      <View style={styles.headRow}>
-        <View style={styles.headLeft}>
-          <View style={styles.titleRow}>
-            <Text style={styles.heading}>
-              {isConfirm ? 'Confirm Orders' : 'Pending Orders'}
-            </Text>
-            <View
-              style={[
-                styles.countBadge,
-                { backgroundColor: isConfirm ? '#DCFCE7' : '#FEE2E2' },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.countBadgeTxt,
-                  { color: isConfirm ? '#166534' : '#991B1B' },
-                ]}
-              >
-                {totalRecords}
-              </Text>
-            </View>
-          </View>
-
-          {activeDateFilter || activeSearchQuery ? (
-            <View style={styles.activeFiltersRow}>
-              {activeDateFilter ? (
-                <View style={styles.filterTag}>
-                  <Ionicons name="calendar-outline" size={12} color="#1D4ED8" />
-                  <Text style={styles.filterTagTxt}>Date: {activeDateFilter}</Text>
-                  {onClearDateFilter ? (
-                    <TouchableOpacity onPress={onClearDateFilter} hitSlop={6}>
-                      <Ionicons name="close-circle" size={14} color="#1D4ED8" />
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              ) : null}
-              {activeSearchQuery ? (
-                <View style={styles.filterTag}>
-                  <Ionicons name="search-outline" size={12} color="#1D4ED8" />
-                  <Text style={styles.filterTagTxt}>&quot;{activeSearchQuery}&quot;</Text>
-                  <TouchableOpacity onPress={() => onChangeSearch('', true)} hitSlop={6}>
-                    <Ionicons name="close-circle" size={14} color="#1D4ED8" />
-                  </TouchableOpacity>
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-        </View>
-
-        <View style={styles.viewSwitch}>
-          {(['auto', 'table', 'cards'] as const).map((vm) => (
-            <TouchableOpacity
-              key={vm}
-              onPress={() => setViewMode(vm)}
-              style={[styles.viewBtn, viewMode === vm && styles.viewBtnActive]}
-            >
-              <Text style={[styles.viewBtnTxt, viewMode === vm && styles.viewBtnTxtActive]}>
-                {vm === 'auto' ? 'Auto' : vm === 'table' ? 'Table' : 'Cards'}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      </View>
-
-      {/* Dropdown Filter Toolbar + Payment/Sort Params + Server Search */}
-      <View style={styles.filterToolbar}>
-        <View style={styles.dropdownRow}>
-          {isConfirm ? (
-            <FilterDropdown
-              label="Status"
-              modalTitle="Confirm Order Filter"
-              value={confirmSubFilter}
-              defaultValue="confirmed"
-              options={[
-                { id: 'confirmed', label: 'All Confirmed' },
-                { id: 'not_packed', label: 'Need Packing' },
-                { id: 'packed', label: 'Packed' },
-                { id: 'all_paid', label: 'Paid Details' },
-              ]}
-              onChange={onChangeConfirmSubFilter}
-            />
-          ) : null}
-
-          {onChangePaymentMode ? (
-            <FilterDropdown
-              label="Payment"
-              modalTitle="Payment Mode"
-              value={paymentMode}
-              defaultValue="all"
-              options={[
-                { id: 'all', label: 'All Modes' },
-                { id: 'cash', label: 'Cash' },
-                { id: 'UPI', label: 'UPI' },
-                { id: 'UPI_CREDIT_CARD', label: 'Card / UPI' },
-              ]}
-              onChange={onChangePaymentMode}
-            />
-          ) : null}
-
-          {onChangeSortBy ? (
-            <FilterDropdown
-              label="Sort"
-              modalTitle="Sort Orders"
-              value={sortBy}
-              defaultValue="newest"
-              options={[
-                { id: 'newest', label: 'Newest First' },
-                { id: 'oldest', label: 'Oldest First' },
-                { id: 'amount_desc', label: 'Amount: High to Low' },
-                { id: 'amount_asc', label: 'Amount: Low to High' },
-              ]}
-              onChange={onChangeSortBy}
-            />
-          ) : null}
-        </View>
-
+      {/* Compact Amazon-Style Search + Single Filter Button Bar */}
+      <View style={styles.amazonTopRow}>
         <View style={styles.searchBar}>
           <Ionicons name="search-outline" size={16} color="#64748B" />
           <TextInput
@@ -426,7 +368,7 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
             onChangeText={(txt) => onChangeSearch(txt, false)}
             onSubmitEditing={() => onChangeSearch(searchQuery, true)}
             returnKeyType="search"
-            placeholder="Search all pages by Order ID, Product ID, Customer, Phone..."
+            placeholder="Search Order ID, SKU, customer, phone..."
             placeholderTextColor="#94A3B8"
             style={styles.searchInput}
           />
@@ -436,7 +378,143 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
             </TouchableOpacity>
           ) : null}
         </View>
+
+        <TouchableOpacity
+          onPress={() => setFilterOpen(true)}
+          style={[
+            styles.amazonFilterBtn,
+            activeFilterCount > 0 && styles.amazonFilterBtnActive,
+          ]}
+          activeOpacity={0.85}
+        >
+          <Ionicons
+            name="options-outline"
+            size={16}
+            color={activeFilterCount > 0 ? '#0F766E' : '#0F172A'}
+          />
+          <Text
+            style={[
+              styles.amazonFilterTxt,
+              activeFilterCount > 0 && styles.amazonFilterTxtActive,
+            ]}
+          >
+            Filters
+          </Text>
+          {activeFilterCount > 0 ? (
+            <View style={styles.filterBadge}>
+              <Text style={styles.filterBadgeTxt}>{activeFilterCount}</Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
+
+        {isTablet ? (
+          <View style={styles.viewSwitch}>
+            {(['table', 'cards'] as const).map((vm) => (
+              <TouchableOpacity
+                key={vm}
+                onPress={() => setViewMode(vm)}
+                style={[styles.viewBtn, effectiveView === vm && styles.viewBtnActive]}
+              >
+                <Ionicons
+                  name={vm === 'table' ? 'grid-outline' : 'list-outline'}
+                  size={15}
+                  color={effectiveView === vm ? '#FFFFFF' : '#475569'}
+                />
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
       </View>
+
+      {/* Active Filter Tags (shown only when user has applied filters) */}
+      {hasAnyActiveFilter ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.activeChipsScroll}
+          contentContainerStyle={styles.activeFiltersRow}
+        >
+          {isConfirm && confirmSubFilter !== 'confirmed' ? (
+            <TouchableOpacity
+              onPress={() => onChangeConfirmSubFilter('confirmed')}
+              style={styles.filterTag}
+            >
+              <Text style={styles.filterTagTxt}>
+                {confirmSubFilter === 'not_packed'
+                  ? 'Need Packing'
+                  : confirmSubFilter === 'packed'
+                    ? 'Packed'
+                    : 'Paid Details'}
+              </Text>
+              <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+            </TouchableOpacity>
+          ) : null}
+          {activeDateFilter ? (
+            <TouchableOpacity onPress={onClearDateFilter} style={styles.filterTag}>
+              <Ionicons name="calendar-outline" size={12} color="#1D4ED8" />
+              <Text style={styles.filterTagTxt}>{activeDateFilter}</Text>
+              <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+            </TouchableOpacity>
+          ) : null}
+          {paymentMode !== 'all' && onChangePaymentMode ? (
+            <TouchableOpacity onPress={() => onChangePaymentMode('all')} style={styles.filterTag}>
+              <Text style={styles.filterTagTxt}>Pay: {paymentMode}</Text>
+              <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+            </TouchableOpacity>
+          ) : null}
+          {sortBy !== 'newest' && onChangeSortBy ? (
+            <TouchableOpacity onPress={() => onChangeSortBy('newest')} style={styles.filterTag}>
+              <Text style={styles.filterTagTxt}>Sort: {sortBy.replace('_', ' ')}</Text>
+              <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+            </TouchableOpacity>
+          ) : null}
+          {activeSearchQuery ? (
+            <TouchableOpacity onPress={() => onChangeSearch('', true)} style={styles.filterTag}>
+              <Ionicons name="search-outline" size={12} color="#1D4ED8" />
+              <Text style={styles.filterTagTxt}>&quot;{activeSearchQuery}&quot;</Text>
+              <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+            </TouchableOpacity>
+          ) : null}
+          {onClearAllFilters ? (
+            <TouchableOpacity onPress={onClearAllFilters} style={styles.clearAllChip}>
+              <Text style={styles.clearAllChipTxt}>Clear all</Text>
+            </TouchableOpacity>
+          ) : null}
+        </ScrollView>
+      ) : null}
+
+      <AmazonFilterModal
+        visible={filterOpen}
+        title={isConfirm ? 'Filter Confirm Orders' : 'Filter Pending Orders'}
+        sections={filterSections}
+        dateConfig={
+          onOpenDatePicker && onSelectDate
+            ? {
+                title: 'Order Date',
+                selectedDate: activeDateFilter || null,
+                onOpenCalendar: onOpenDatePicker,
+                onQuickDate: onSelectDate,
+              }
+            : undefined
+        }
+        onApply={(next) => {
+          if (isConfirm && next.confirmSubFilter) {
+            onChangeConfirmSubFilter(next.confirmSubFilter as ConfirmSubFilter);
+          }
+          if (onChangePaymentMode && next.paymentMode) {
+            onChangePaymentMode(
+              next.paymentMode as 'all' | 'cash' | 'UPI' | 'UPI_CREDIT_CARD'
+            );
+          }
+          if (onChangeSortBy && next.sortBy) {
+            onChangeSortBy(
+              next.sortBy as 'newest' | 'oldest' | 'amount_desc' | 'amount_asc'
+            );
+          }
+        }}
+        onResetAll={() => onClearAllFilters?.()}
+        onClose={() => setFilterOpen(false)}
+      />
 
       {/* Fixed Table Frame: ONLY table body scrolls; sticky header + compact bottom paginator */}
       <View style={styles.tableFrame}>
@@ -989,16 +1067,45 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     flexShrink: 0,
   },
-  headLeft: { flex: 1, minWidth: 180, gap: 4 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  heading: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
-  countBadge: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: RADIUS.pill },
-  countBadgeTxt: { fontSize: 12, fontWeight: '800' },
-  activeFiltersRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  filterTag: {
+  amazonTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
+  amazonFilterBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    height: 38,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+  },
+  amazonFilterBtnActive: {
+    backgroundColor: '#F0FDFA',
+    borderColor: '#0F766E',
+  },
+  amazonFilterTxt: { fontSize: 12.5, fontWeight: '800', color: '#0F172A' },
+  amazonFilterTxtActive: { color: '#0F766E' },
+  filterBadge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#0F766E',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  filterBadgeTxt: { fontSize: 10.5, fontWeight: '800', color: '#FFFFFF' },
+  activeChipsScroll: { flexGrow: 0, flexShrink: 0 },
+  activeFiltersRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 1 },
+  filterTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: '#EFF6FF',
     paddingHorizontal: 9,
     paddingVertical: 4,
@@ -1007,6 +1114,13 @@ const styles = StyleSheet.create({
     borderColor: '#BFDBFE',
   },
   filterTagTxt: { fontSize: 11.5, fontWeight: '700', color: '#1D4ED8' },
+  clearAllChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+    backgroundColor: '#F1F5F9',
+  },
+  clearAllChipTxt: { fontSize: 11.5, fontWeight: '700', color: '#334155' },
   viewSwitch: {
     flexDirection: 'row',
     backgroundColor: '#F1F5F9',
@@ -1014,26 +1128,22 @@ const styles = StyleSheet.create({
     padding: 3,
     gap: 2,
   },
-  viewBtn: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 4 },
+  viewBtn: { paddingHorizontal: 8, paddingVertical: 6, borderRadius: 4 },
   viewBtnActive: { backgroundColor: '#0F172A' },
-  viewBtnTxt: { fontSize: 11.5, fontWeight: '700', color: '#475569' },
-  viewBtnTxtActive: { color: '#FFFFFF' },
-
-  filterToolbar: { gap: 6, flexShrink: 0 },
-  dropdownRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
 
   searchBar: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E2E8F0',
     borderRadius: RADIUS.md,
     paddingHorizontal: 10,
-    height: 36,
+    height: 38,
   },
-  searchInput: { flex: 1, fontSize: 12.5, color: '#0F172A' },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 12.5, color: '#0F172A' },
 
   tableFrame: {
     flex: 1,

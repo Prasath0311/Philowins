@@ -346,12 +346,14 @@ export const ProductDetailScreen: React.FC<{
             style={styles.headerIconBtn}
             accessibilityLabel="Cart"
           >
-            <Ionicons name="cart-outline" size={23} color={COLORS.textInverse} />
-            {itemCount > 0 && (
-              <View style={styles.cartBadge}>
-                <Text style={styles.cartBadgeText}>{itemCount > 99 ? '99+' : itemCount}</Text>
-              </View>
-            )}
+            <View style={styles.cartIconWrap}>
+              <Ionicons name="cart-outline" size={23} color={COLORS.textInverse} />
+              {itemCount > 0 && (
+                <View style={styles.cartBadge}>
+                  <Text style={styles.cartBadgeText}>{itemCount > 99 ? '99+' : itemCount}</Text>
+                </View>
+              )}
+            </View>
           </TouchableOpacity>
           {onPressAccount && (
             <TouchableOpacity
@@ -1032,27 +1034,37 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   headerIconBtn: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cartIconWrap: {
+    position: 'relative',
+    width: 28,
+    height: 28,
     alignItems: 'center',
     justifyContent: 'center',
   },
   cartBadge: {
     position: 'absolute',
-    top: 1,
-    right: 0,
-    minWidth: 17,
-    height: 17,
-    borderRadius: 8.5,
+    top: -4,
+    right: -6,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
     backgroundColor: COLORS.brandAmber,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 3,
+    paddingHorizontal: 4,
+    borderWidth: 1.5,
+    borderColor: COLORS.charcoalDark,
   },
   cartBadgeText: {
     fontSize: 10,
     fontWeight: '900',
     color: COLORS.textPrimary,
+    lineHeight: 12,
   },
 
   heroCard: {

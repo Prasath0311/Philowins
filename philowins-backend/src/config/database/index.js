@@ -18,6 +18,7 @@ let initialized = false;
 for (const [poolName, pool] of Object.entries(pools)) {
   pool.on('error', (err) => {
     logger.error({ pool: poolName, err: err?.message }, 'SQL Server pool background error');
+    delete connectPromises[poolName];
   });
 }
 
@@ -30,8 +31,13 @@ async function connectPool(poolName) {
   if (!connectPromises[poolName]) {
     connectPromises[poolName] = pool
       .connect()
-      .catch((err) => {
+      .catch(async (err) => {
         delete connectPromises[poolName];
+        try {
+          if (pool.connecting || pool.connected) await pool.close();
+        } catch {
+          // Ignore close cleanup error
+        }
         throw err;
       })
       .finally(() => {

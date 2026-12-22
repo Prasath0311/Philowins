@@ -9,10 +9,6 @@ let server;
 async function start() {
   try {
     await connectAllDatabases();
-    // Pre-warm home feed and top images in the background so first buyer request returns in <5ms
-    productsService.warmHomeCache().catch((err) => {
-      logger.warn({ err: err.message }, 'Initial home cache warm failed');
-    });
     server = app.listen(env.port, () => {
       logger.info(
         {
@@ -22,7 +18,14 @@ async function start() {
         },
         'Philowins backend listening'
       );
+      // Warm home feed and top thumbnails after HTTP port is open so requests never wait at boot
+      productsService.warmHomeCache().catch((err) => {
+        logger.warn({ err: err.message }, 'Initial home cache warm failed');
+      });
     });
+    server.keepAliveTimeout = 65000;
+    server.headersTimeout = 66000;
+    server.requestTimeout = 35000;
   } catch (err) {
     logger.fatal({ err: err.message }, 'Failed to start Philowins backend');
     process.exit(1);

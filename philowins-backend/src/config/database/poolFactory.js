@@ -21,11 +21,11 @@ function buildPoolConfig(databaseName) {
         `TrustServerCertificate=${trustFlag};`,
       pool: {
         max: env.db.poolMax,
-        min: 0,
-        idleTimeoutMillis: 30000,
-        acquireTimeoutMillis: 15000,
-        createTimeoutMillis: 15000,
-        reapIntervalMillis: 5000,
+        min: Math.max(1, Number(env.db.poolMin || 1)),
+        idleTimeoutMillis: 180000,
+        acquireTimeoutMillis: 25000,
+        createTimeoutMillis: 20000,
+        reapIntervalMillis: 10000,
       },
       options: {
         trustedConnection: true,
@@ -44,11 +44,11 @@ function buildPoolConfig(databaseName) {
     requestTimeout: env.db.requestTimeout,
     pool: {
       max: env.db.poolMax,
-      min: 0,
-      idleTimeoutMillis: 30000,
-      acquireTimeoutMillis: 15000,
-      createTimeoutMillis: 15000,
-      reapIntervalMillis: 5000,
+      min: Math.max(1, Number(env.db.poolMin || 1)),
+      idleTimeoutMillis: 180000,
+      acquireTimeoutMillis: 25000,
+      createTimeoutMillis: 20000,
+      reapIntervalMillis: 10000,
     },
     options: {
       encrypt: env.db.encrypt,

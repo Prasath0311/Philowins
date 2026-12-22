@@ -51,20 +51,46 @@ async function verifyCustomerOtp({ email, mobile, otp }) {
 
 async function getCustomerCredentialsByMobile(mobile) {
   const pool = await ensureConnected('main');
-  const res = await pool
-    .request()
-    .input('Mobile', sql.VarChar(30), mobile)
-    .execute('dbo.SP_SignInAccountForCustomer');
-  return res.recordset[0] || null;
+  try {
+    const res = await pool
+      .request()
+      .input('Mobile', sql.VarChar(30), mobile)
+      .execute('dbo.SP_SignInAccountForCustomer');
+    return res.recordset[0] || null;
+  } catch (err) {
+    if (err?.number !== 2812) throw err;
+    const res = await pool
+      .request()
+      .input('Mobile', sql.VarChar(30), mobile)
+      .query(
+        `SELECT TOP 1 Id, Emailid, Mobile, Password, IsActive, OTPverified
+         FROM dbo.AccountforCustomer WITH (NOLOCK)
+         WHERE LTRIM(RTRIM(Mobile)) = LTRIM(RTRIM(@Mobile)) AND UPPER(LTRIM(RTRIM(ISNULL(IsActive, '')))) = 'ACTIVE'`
+      );
+    return res.recordset[0] || null;
+  }
 }
 
 async function getCustomerEmailByMobile(mobile) {
   const pool = await ensureConnected('main');
-  const res = await pool
-    .request()
-    .input('Mobile', sql.VarChar(15), mobile)
-    .execute('dbo.SP_GetEmailByMobile');
-  return res.recordset[0]?.Emailid || null;
+  try {
+    const res = await pool
+      .request()
+      .input('Mobile', sql.VarChar(15), mobile)
+      .execute('dbo.SP_GetEmailByMobile');
+    return res.recordset[0]?.Emailid || null;
+  } catch (err) {
+    if (err?.number !== 2812) throw err;
+    const res = await pool
+      .request()
+      .input('Mobile', sql.VarChar(15), mobile)
+      .query(
+        `SELECT TOP 1 Emailid
+         FROM dbo.AccountforCustomer WITH (NOLOCK)
+         WHERE LTRIM(RTRIM(Mobile)) = LTRIM(RTRIM(@Mobile))`
+      );
+    return res.recordset[0]?.Emailid || null;
+  }
 }
 
 async function updateCustomerOtp({ mobile, otp }) {
@@ -160,31 +186,66 @@ async function verifySellerOtp({ email, mobile, otp }) {
 
 async function loginSellerWithSp(email, password) {
   const pool = await ensureConnected('main');
-  const res = await pool
-    .request()
-    .input('Emailid', sql.VarChar(30), email)
-    .input('Password', sql.VarChar(100), password)
-    .execute('dbo.SP_Sellerlogin');
-  return res.recordset[0]?.Status || 'FAILURE';
+  try {
+    const res = await pool
+      .request()
+      .input('Emailid', sql.VarChar(30), email)
+      .input('Password', sql.VarChar(100), password)
+      .execute('dbo.SP_Sellerlogin');
+    return res.recordset[0]?.Status || 'FAILURE';
+  } catch (err) {
+    if (err?.number !== 2812) throw err;
+    const res = await pool
+      .request()
+      .input('Emailid', sql.VarChar(50), email)
+      .input('Password', sql.VarChar(100), password)
+      .query(
+        `SELECT TOP 1 ActiveStatus
+         FROM dbo.AccountforSeller WITH (NOLOCK)
+         WHERE LOWER(LTRIM(RTRIM(Emailid))) = LOWER(LTRIM(RTRIM(@Emailid)))
+           AND UPPER(LTRIM(RTRIM(ISNULL(Password, '')))) = CONVERT(varchar(64), HASHBYTES('SHA2_256', @Password), 2)`
+      );
+    return res.recordset[0] ? 'SUCCESS' : 'FAILURE';
+  }
 }
 
 async function getSellerProfileWithStatus(email) {
   const pool = await ensureConnected('main');
-  const [profileRes, statusRes] = await Promise.all([
-    pool.request().input('Emailid', sql.VarChar(50), email).execute('PhilowinsDB.USP_GetSellerEmailandMobileno'),
-    pool
+  try {
+    const [profileRes, statusRes] = await Promise.all([
+      pool.request().input('Emailid', sql.VarChar(50), email).execute('PhilowinsDB.USP_GetSellerEmailandMobileno'),
+      pool
+        .request()
+        .input('Emailid', sql.VarChar(50), email)
+        .query('SELECT TOP 1 ActiveStatus FROM dbo.AccountforSeller WHERE Emailid = @Emailid'),
+    ]);
+    const profile = profileRes.recordset[0];
+    if (!profile) return null;
+    return {
+      userName: profile.UserName,
+      email: profile.Emailid,
+      mobile: profile.Mobile,
+      activeStatus: statusRes.recordset[0]?.ActiveStatus || 'INACTIVE',
+    };
+  } catch (err) {
+    if (err?.number !== 2812 && err?.number !== 2760) throw err;
+    const res = await pool
       .request()
       .input('Emailid', sql.VarChar(50), email)
-      .query('SELECT TOP 1 ActiveStatus FROM dbo.AccountforSeller WHERE Emailid = @Emailid'),
-  ]);
-  const profile = profileRes.recordset[0];
-  if (!profile) return null;
-  return {
-    userName: profile.UserName,
-    email: profile.Emailid,
-    mobile: profile.Mobile,
-    activeStatus: statusRes.recordset[0]?.ActiveStatus || 'INACTIVE',
-  };
+      .query(
+        `SELECT TOP 1 UserName, Emailid, Mobile, ActiveStatus
+         FROM dbo.AccountforSeller WITH (NOLOCK)
+         WHERE LOWER(LTRIM(RTRIM(Emailid))) = LOWER(LTRIM(RTRIM(@Emailid)))`
+      );
+    const profile = res.recordset[0];
+    if (!profile) return null;
+    return {
+      userName: profile.UserName,
+      email: profile.Emailid,
+      mobile: profile.Mobile,
+      activeStatus: profile.ActiveStatus || 'INACTIVE',
+    };
+  }
 }
 
 async function updateSellerOtp({ mobile, otp }) {

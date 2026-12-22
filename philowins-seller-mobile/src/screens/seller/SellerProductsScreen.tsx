@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -20,7 +20,10 @@ import {
   type SellerRouteKey,
 } from '../../components/seller/SellerPortalShell';
 import { PaginationBar } from '../../components/seller/PaginationBar';
-import { FilterDropdown } from '../../components/seller/FilterDropdown';
+import {
+  AmazonFilterModal,
+  type SellerFilterSection,
+} from '../../components/seller/AmazonFilterModal';
 import { SmartProductImage } from '../../components/common/SmartProductImage';
 import { EmptyView, ErrorView } from '../../components/common/StateViews';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
@@ -118,12 +121,39 @@ export const SellerProductsScreen: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<SellerProductSummary | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [tableBodyHeight, setTableBodyHeight] = useState<number>(0);
   const [tableHeaderHeight, setTableHeaderHeight] = useState<number>(38);
 
   const reqIdRef = useRef(0);
   const actionLock = useRef(false);
   const toast = useToast();
+
+  const filterSections = useMemo<SellerFilterSection[]>(
+    () => [
+      { key: 'status', title: 'Listing Status', value: statusFilter, options: STATUS_FILTERS },
+      { key: 'segment', title: 'Category', value: segment, options: SEGMENTS },
+      { key: 'stock', title: 'Stock Level', value: stockFilter, options: STOCK_FILTERS },
+      { key: 'sort', title: 'Sort Products By', value: sortBy, options: SORT_OPTIONS },
+    ],
+    [statusFilter, segment, stockFilter, sortBy]
+  );
+
+  const activeFilterCount =
+    (segment !== 'all' ? 1 : 0) +
+    (statusFilter !== 'active' ? 1 : 0) +
+    (stockFilter !== 'all' ? 1 : 0) +
+    (sortBy !== 'newest' ? 1 : 0);
+
+  const clearAllFilters = () => {
+    setSegment('all');
+    setStatusFilter('active');
+    setStockFilter('all');
+    setSortBy('newest');
+    setSearchQuery('');
+    setAppliedSearch('');
+    setPageIndex(1);
+  };
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -324,7 +354,7 @@ export const SellerProductsScreen: React.FC<{
     <>
       <View style={styles.screenWrap}>
         <View style={styles.panelCard}>
-          {/* Header + View Mode Switcher */}
+          {/* Header + View Mode Switcher (no breadcrumb) */}
           <View style={styles.headRow}>
             <View style={{ flex: 1 }}>
               <View style={styles.titleRow}>
@@ -332,10 +362,16 @@ export const SellerProductsScreen: React.FC<{
                 <View style={styles.totalBadge}>
                   <Text style={styles.totalBadgeTxt}>{totalRecords}</Text>
                 </View>
+                <View style={styles.statusMiniBadge}>
+                  <Text style={styles.statusMiniTxt}>
+                    {statusFilter === 'active'
+                      ? 'Active'
+                      : statusFilter === 'inactive'
+                        ? 'Deactive'
+                        : 'All'}
+                  </Text>
+                </View>
               </View>
-              <Text style={styles.breadcrumb}>
-                Home &gt; <Text style={styles.breadcrumbActive}>Products</Text>
-              </Text>
             </View>
 
             <View style={styles.viewSwitch}>
@@ -368,82 +404,143 @@ export const SellerProductsScreen: React.FC<{
             </View>
           </View>
 
-          {/* Dropdown Filter Bar: Category, Status, Stock, Sort + Search */}
+          {/* Compact Amazon-Style Search + Single Filter Button */}
           <View style={styles.subFilterBar}>
-            <View style={styles.dropdownRow}>
-              <FilterDropdown
-                label="Category"
-                modalTitle="Select Product Category"
-                value={segment}
-                defaultValue="all"
-                options={SEGMENTS}
-                onChange={(val) => {
-                  setSegment(val);
-                  setPageIndex(1);
-                }}
-              />
-              <FilterDropdown
-                label="Status"
-                modalTitle="Product Status"
-                value={statusFilter}
-                defaultValue="active"
-                options={STATUS_FILTERS}
-                onChange={(val) => {
-                  setStatusFilter(val);
-                  setPageIndex(1);
-                }}
-              />
-              <FilterDropdown
-                label="Stock"
-                modalTitle="Stock Level"
-                value={stockFilter}
-                defaultValue="all"
-                options={STOCK_FILTERS}
-                onChange={(val) => {
-                  setStockFilter(val);
-                  setPageIndex(1);
-                }}
-              />
-              <FilterDropdown
-                label="Sort"
-                modalTitle="Sort Products"
-                value={sortBy}
-                defaultValue="newest"
-                options={SORT_OPTIONS}
-                onChange={(val) => {
-                  setSortBy(val);
-                  setPageIndex(1);
-                }}
-              />
-            </View>
-
-            <View style={styles.searchBox}>
-              <Ionicons name="search-outline" size={16} color="#64748B" />
-              <TextInput
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                onSubmitEditing={() => {
-                  setAppliedSearch(searchQuery.trim());
-                  setPageIndex(1);
-                }}
-                returnKeyType="search"
-                placeholder="Search all pages by ID, name, brand, color..."
-                placeholderTextColor="#94A3B8"
-                style={styles.searchInput}
-              />
-              {searchQuery ? (
-                <TouchableOpacity
-                  onPress={() => {
-                    setSearchQuery('');
-                    setAppliedSearch('');
+            <View style={styles.amazonToolbar}>
+              <View style={styles.searchBox}>
+                <Ionicons name="search-outline" size={16} color="#64748B" />
+                <TextInput
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  onSubmitEditing={() => {
+                    setAppliedSearch(searchQuery.trim());
                     setPageIndex(1);
                   }}
+                  returnKeyType="search"
+                  placeholder="Search ID, name, brand, color..."
+                  placeholderTextColor="#94A3B8"
+                  style={styles.searchInput}
+                />
+                {searchQuery ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSearchQuery('');
+                      setAppliedSearch('');
+                      setPageIndex(1);
+                    }}
+                  >
+                    <Ionicons name="close-circle" size={17} color="#94A3B8" />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+
+              <TouchableOpacity
+                onPress={() => setFilterOpen(true)}
+                style={[
+                  styles.amazonFilterBtn,
+                  activeFilterCount > 0 && styles.amazonFilterBtnActive,
+                ]}
+                activeOpacity={0.85}
+              >
+                <Ionicons
+                  name="options-outline"
+                  size={16}
+                  color={activeFilterCount > 0 ? '#0F766E' : '#0F172A'}
+                />
+                <Text
+                  style={[
+                    styles.amazonFilterTxt,
+                    activeFilterCount > 0 && styles.amazonFilterTxtActive,
+                  ]}
                 >
-                  <Ionicons name="close-circle" size={17} color="#94A3B8" />
-                </TouchableOpacity>
-              ) : null}
+                  Filters
+                </Text>
+                {activeFilterCount > 0 ? (
+                  <View style={styles.filterBadge}>
+                    <Text style={styles.filterBadgeTxt}>{activeFilterCount}</Text>
+                  </View>
+                ) : null}
+              </TouchableOpacity>
             </View>
+
+            {activeFilterCount > 0 || appliedSearch ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.activeChipsScroll}
+                contentContainerStyle={styles.activeChipsRow}
+              >
+                {segment !== 'all' ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSegment('all');
+                      setPageIndex(1);
+                    }}
+                    style={styles.filterTag}
+                  >
+                    <Text style={styles.filterTagTxt}>{segment.toUpperCase()}</Text>
+                    <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+                  </TouchableOpacity>
+                ) : null}
+                {statusFilter !== 'active' ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setStatusFilter('active');
+                      setPageIndex(1);
+                    }}
+                    style={styles.filterTag}
+                  >
+                    <Text style={styles.filterTagTxt}>
+                      Status: {statusFilter === 'inactive' ? 'Deactive' : 'All'}
+                    </Text>
+                    <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+                  </TouchableOpacity>
+                ) : null}
+                {stockFilter !== 'all' ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setStockFilter('all');
+                      setPageIndex(1);
+                    }}
+                    style={styles.filterTag}
+                  >
+                    <Text style={styles.filterTagTxt}>Stock: {stockFilter.replace('_', ' ')}</Text>
+                    <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+                  </TouchableOpacity>
+                ) : null}
+                {sortBy !== 'newest' ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSortBy('newest');
+                      setPageIndex(1);
+                    }}
+                    style={styles.filterTag}
+                  >
+                    <Text style={styles.filterTagTxt}>Sort: {sortBy.replace('_', ' ')}</Text>
+                    <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+                  </TouchableOpacity>
+                ) : null}
+                <TouchableOpacity onPress={clearAllFilters} style={styles.clearAllChip}>
+                  <Text style={styles.clearAllChipTxt}>Clear all</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            ) : null}
           </View>
+
+          <AmazonFilterModal
+            visible={filterOpen}
+            title="Filter & Sort Products"
+            sections={filterSections}
+            onApply={(next) => {
+              setStatusFilter((next.status || 'active') as StatusFilter);
+              setSegment((next.segment || 'all') as SellerSegmentFilter);
+              setStockFilter((next.stock || 'all') as StockFilter);
+              setSortBy((next.sort || 'newest') as ProductSort);
+              setPageIndex(1);
+            }}
+            onResetAll={clearAllFilters}
+            onClose={() => setFilterOpen(false)}
+          />
 
           {/* Fixed Table Frame: ONLY table body scrolls vertically/horizontally; sticky paginator at bottom */}
           <View style={styles.tableFrame}>
@@ -897,8 +994,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#EFF6FF',
   },
   totalBadgeTxt: { fontSize: 12, fontWeight: '800', color: '#1D4ED8' },
-  breadcrumb: { fontSize: 12.5, color: '#64748B', marginTop: 2, fontWeight: '600' },
-  breadcrumbActive: { color: '#2563EB', fontWeight: '700' },
+  statusMiniBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    backgroundColor: '#F1F5F9',
+  },
+  statusMiniTxt: { fontSize: 11.5, fontWeight: '700', color: '#334155' },
 
   viewSwitch: {
     flexDirection: 'row',
@@ -920,9 +1022,55 @@ const styles = StyleSheet.create({
   viewBtnTxtActive: { color: '#FFFFFF' },
 
   subFilterBar: { gap: 6, flexShrink: 0 },
-  dropdownRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  amazonToolbar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  amazonFilterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 38,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+  },
+  amazonFilterBtnActive: { backgroundColor: '#F0FDFA', borderColor: '#0F766E' },
+  amazonFilterTxt: { fontSize: 12.5, fontWeight: '800', color: '#0F172A' },
+  amazonFilterTxtActive: { color: '#0F766E' },
+  filterBadge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#0F766E',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  filterBadgeTxt: { fontSize: 10.5, fontWeight: '800', color: '#FFFFFF' },
+  activeChipsScroll: { flexGrow: 0 },
+  activeChipsRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  filterTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  filterTagTxt: { fontSize: 11.5, fontWeight: '700', color: '#1D4ED8' },
+  clearAllChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+    backgroundColor: '#F1F5F9',
+  },
+  clearAllChipTxt: { fontSize: 11.5, fontWeight: '700', color: '#334155' },
 
   searchBox: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -931,9 +1079,9 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
     borderRadius: RADIUS.md,
     paddingHorizontal: 10,
-    height: 36,
+    height: 38,
   },
-  searchInput: { flex: 1, fontSize: 12.5, color: '#0F172A' },
+  searchInput: { flex: 1, minWidth: 0, fontSize: 12.5, color: '#0F172A' },
 
   tableFrame: {
     flex: 1,

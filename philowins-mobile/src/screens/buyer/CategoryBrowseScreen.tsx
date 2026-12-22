@@ -1,13 +1,20 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   ScrollView,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { productsApi } from '../../api/endpoints';
+import {
+  AmazonFilterModal,
+  AmazonPickerSheet,
+  type FilterSectionConfig,
+} from '../../components/common/AmazonFilterModal';
 import { MobileHeader } from '../../components/common/MobileHeader';
 import { PriceBlock } from '../../components/common/PriceBlock';
 import { ProductGridSkeleton } from '../../components/common/ProductGridSkeleton';
@@ -54,6 +61,9 @@ export const CategoryBrowseScreen: React.FC<CategoryBrowseScreenProps> = ({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [sortPickerOpen, setSortPickerOpen] = useState(false);
+  const [sizePickerOpen, setSizePickerOpen] = useState(false);
 
   const pageRequestIdRef = useRef(0);
   const lookupRequestIdRef = useRef(0);
@@ -128,6 +138,66 @@ export const CategoryBrowseScreen: React.FC<CategoryBrowseScreenProps> = ({
     void loadPage(segment, 1, selectedSub, sortBy, inStockOnly, pageSize, false);
   }, [segment, selectedSub, sortBy, inStockOnly, pageSize, loadPage]);
 
+  const sortOptions = useMemo(
+    () => [
+      { id: 'newest', label: 'Featured / Newest' },
+      { id: 'price_asc', label: 'Price: Low to High' },
+      { id: 'price_desc', label: 'Price: High to Low' },
+      { id: 'discount_desc', label: 'Highest Discount' },
+    ],
+    []
+  );
+
+  const pageSizeChoices = useMemo(
+    () => [10, 20, 50, 100].map((sz) => ({ id: String(sz), label: `${sz} per page` })),
+    []
+  );
+
+  const filterSections = useMemo<FilterSectionConfig[]>(() => {
+    const secs: FilterSectionConfig[] = [];
+    if (subCategories.length > 0) {
+      secs.push({
+        key: 'subCategory',
+        title: 'Sub-Category',
+        value: selectedSub || '__all__',
+        options: [
+          { id: '__all__', label: 'All Types' },
+          ...subCategories.map((sc) => ({ id: sc.label, label: sc.label })),
+        ],
+      });
+    }
+    secs.push(
+      {
+        key: 'availability',
+        title: 'Availability',
+        value: inStockOnly ? 'in_stock' : 'all',
+        options: [
+          { id: 'all', label: 'Include Out of Stock' },
+          { id: 'in_stock', label: 'In Stock Only' },
+        ],
+      },
+      {
+        key: 'sortBy',
+        title: 'Sort By',
+        value: sortBy,
+        options: sortOptions,
+      }
+    );
+    return secs;
+  }, [subCategories, selectedSub, inStockOnly, sortBy, sortOptions]);
+
+  const activeFilterCount =
+    (selectedSub ? 1 : 0) + (inStockOnly ? 1 : 0) + (sortBy !== 'newest' ? 1 : 0);
+
+  const activeSortShort =
+    sortBy === 'price_asc'
+      ? 'Price: Low'
+      : sortBy === 'price_desc'
+        ? 'Price: High'
+        : sortBy === 'discount_desc'
+          ? 'Discount'
+          : 'Sort';
+
   return (
     <View style={styles.root}>
       <MobileHeader
@@ -179,54 +249,120 @@ export const CategoryBrowseScreen: React.FC<CategoryBrowseScreenProps> = ({
         </View>
       ) : null}
 
-      <View style={styles.paramStripWrap}>
+      <View style={styles.amazonBarWrap}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.paramStrip}
+          contentContainerStyle={styles.amazonBar}
         >
-          <PressableScale
-            onPress={() => setInStockOnly((v) => !v)}
-            haptic="selection"
-            style={[styles.paramChip, inStockOnly && styles.paramChipStock]}
+          <TouchableOpacity
+            onPress={() => setFilterOpen(true)}
+            style={[styles.amazonFilterBtn, activeFilterCount > 0 && styles.amazonFilterBtnActive]}
+            activeOpacity={0.85}
           >
-            <Text style={[styles.paramChipText, inStockOnly && styles.paramChipTextActive]}>
+            <Ionicons
+              name="options-outline"
+              size={15}
+              color={activeFilterCount > 0 ? '#0F766E' : COLORS.textPrimary}
+            />
+            <Text
+              style={[
+                styles.amazonFilterTxt,
+                activeFilterCount > 0 && styles.amazonFilterTxtActive,
+              ]}
+            >
+              Filters
+            </Text>
+            {activeFilterCount > 0 ? (
+              <View style={styles.filterCountPill}>
+                <Text style={styles.filterCountTxt}>{activeFilterCount}</Text>
+              </View>
+            ) : (
+              <Ionicons name="chevron-down" size={13} color={COLORS.textSecondary} />
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setSortPickerOpen(true)}
+            style={[styles.amazonPill, sortBy !== 'newest' && styles.amazonPillSelected]}
+            activeOpacity={0.85}
+          >
+            <Text
+              style={[styles.amazonPillTxt, sortBy !== 'newest' && styles.amazonPillTxtSelected]}
+            >
+              {activeSortShort}
+            </Text>
+            <Ionicons
+              name="chevron-down"
+              size={13}
+              color={sortBy !== 'newest' ? '#0F766E' : COLORS.textSecondary}
+            />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setInStockOnly((v) => !v)}
+            style={[styles.amazonPill, inStockOnly && styles.amazonPillStock]}
+            activeOpacity={0.85}
+          >
+            <Ionicons
+              name={inStockOnly ? 'checkmark-circle' : 'ellipse-outline'}
+              size={14}
+              color={inStockOnly ? '#FFFFFF' : '#64748B'}
+            />
+            <Text style={[styles.amazonPillTxt, inStockOnly && styles.amazonPillTxtWhite]}>
               In Stock
             </Text>
-          </PressableScale>
-          {(
-            [
-              ['newest', 'Newest'],
-              ['price_asc', 'Price ↑'],
-              ['price_desc', 'Price ↓'],
-              ['discount_desc', 'Discount'],
-            ] as const
-          ).map(([id, label]) => (
-            <PressableScale
-              key={id}
-              onPress={() => setSortBy(id)}
-              haptic="selection"
-              style={[styles.paramChip, sortBy === id && styles.paramChipActive]}
-            >
-              <Text style={[styles.paramChipText, sortBy === id && styles.paramChipTextActive]}>
-                {label}
-              </Text>
-            </PressableScale>
-          ))}
-          {([10, 20, 50, 100] as const).map((sz) => (
-            <PressableScale
-              key={sz}
-              onPress={() => setPageSize(sz)}
-              haptic="selection"
-              style={[styles.paramChip, pageSize === sz && styles.paramChipSize]}
-            >
-              <Text style={[styles.paramChipText, pageSize === sz && styles.paramChipSizeText]}>
-                {sz}/pg
-              </Text>
-            </PressableScale>
-          ))}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setSizePickerOpen(true)}
+            style={styles.amazonPill}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.amazonPillTxt}>Show: {pageSize}</Text>
+            <Ionicons name="chevron-down" size={13} color={COLORS.textSecondary} />
+          </TouchableOpacity>
         </ScrollView>
       </View>
+
+      <AmazonFilterModal
+        visible={filterOpen}
+        title="Filter & Sort Products"
+        sections={filterSections}
+        onApply={(next) => {
+          setSelectedSub(
+            next.subCategory && next.subCategory !== '__all__' ? next.subCategory : undefined
+          );
+          setInStockOnly(next.availability === 'in_stock');
+          if (next.sortBy) {
+            setSortBy(next.sortBy as typeof sortBy);
+          }
+        }}
+        onResetAll={() => {
+          setSelectedSub(undefined);
+          setInStockOnly(false);
+          setSortBy('newest');
+        }}
+        onClose={() => setFilterOpen(false)}
+      />
+
+      <AmazonPickerSheet
+        visible={sortPickerOpen}
+        title="Sort Products By"
+        options={sortOptions}
+        selectedId={sortBy}
+        onSelect={(id) => setSortBy(id as typeof sortBy)}
+        onClose={() => setSortPickerOpen(false)}
+      />
+
+      <AmazonPickerSheet
+        visible={sizePickerOpen}
+        title="Products Per Page"
+        options={pageSizeChoices}
+        selectedId={String(pageSize)}
+        onSelect={(id) => setPageSize(Number(id) || 20)}
+        onClose={() => setSizePickerOpen(false)}
+      />
 
       {loading ? (
         <ProductGridSkeleton count={6} label="Loading products..." />
@@ -346,33 +482,68 @@ const styles = StyleSheet.create({
   subPillActive: { backgroundColor: COLORS.navyDark, borderColor: COLORS.navyDark },
   subPillText: { fontSize: 12, color: COLORS.textPrimary, fontWeight: '600' },
   subPillTextActive: { color: COLORS.textInverse },
-  paramStripWrap: {
+  amazonBarWrap: {
     backgroundColor: COLORS.surface,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
-  paramStrip: {
+  amazonBar: {
     paddingHorizontal: SPACING.md,
-    paddingVertical: 6,
-    gap: 6,
+    paddingVertical: 8,
+    gap: 8,
     alignItems: 'center',
   },
-  paramChip: {
-    minHeight: 30,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.surfaceMuted,
+  amazonFilterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    justifyContent: 'center',
+    borderColor: '#CBD5E1',
   },
-  paramChipActive: { backgroundColor: COLORS.charcoalDark, borderColor: COLORS.charcoalDark },
-  paramChipStock: { backgroundColor: '#15803D', borderColor: '#15803D' },
-  paramChipSize: { backgroundColor: '#EFF6FF', borderColor: '#3B82F6' },
-  paramChipText: { fontSize: 11, fontWeight: '700', color: COLORS.textPrimary },
-  paramChipTextActive: { color: COLORS.textInverse },
-  paramChipSizeText: { color: '#1D4ED8' },
+  amazonFilterBtnActive: {
+    backgroundColor: '#F0FDFA',
+    borderColor: '#0F766E',
+  },
+  amazonFilterTxt: { fontSize: 12.5, fontWeight: '700', color: COLORS.textPrimary },
+  amazonFilterTxtActive: { color: '#0F766E' },
+  filterCountPill: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#0F766E',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  filterCountTxt: { fontSize: 10.5, fontWeight: '800', color: '#FFFFFF' },
+  amazonPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.pill,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  amazonPillSelected: {
+    backgroundColor: '#F0FDFA',
+    borderColor: '#0F766E',
+  },
+  amazonPillStock: {
+    backgroundColor: '#15803D',
+    borderColor: '#15803D',
+  },
+  amazonPillTxt: { fontSize: 12, fontWeight: '700', color: COLORS.textPrimary },
+  amazonPillTxtSelected: { color: '#0F766E' },
+  amazonPillTxtWhite: { color: '#FFFFFF' },
   countText: { fontSize: 12, color: COLORS.textSecondary, marginBottom: 8 },
   gridList: { padding: SPACING.md, paddingBottom: 28 },
   gridRow: { justifyContent: 'flex-start', gap: 10, marginBottom: 10 },

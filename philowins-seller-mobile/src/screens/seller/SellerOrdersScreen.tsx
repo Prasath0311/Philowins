@@ -26,13 +26,6 @@ export type OrderFilter = 'all_paid' | 'confirmed' | 'pending' | 'not_packed' | 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 const DEFAULT_PAGE_SIZE = 20;
 
-function isoToDisplay(isoDate: string | null): string {
-  if (!isoDate) return 'Filter by Date';
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
-  if (!m) return 'Filter by Date';
-  return `${m[3]}-${m[2]}-${m[1]}`;
-}
-
 export const SellerOrdersScreen: React.FC<{
   initialMode?: OrderPageMode;
   onNavigateRoute: (route: SellerRouteKey) => void;
@@ -211,89 +204,69 @@ export const SellerOrdersScreen: React.FC<{
       onNavigateRoute={handleShellRoute}
     >
       <View style={styles.screenRoot}>
-        {/* Fixed Header Row */}
+        {/* Slim Amazon-Style Mode Switcher Bar */}
         <View style={styles.overviewCard}>
           <View style={styles.overviewTop}>
-            <View style={styles.titleBlock}>
-              <Text style={styles.overviewTitle}>Order Over view</Text>
-              <Text style={styles.breadcrumb}>
-                Home &gt; <Text style={styles.breadcrumbActive}>Orders</Text>
+            <View style={styles.titleRow}>
+              <Text style={styles.overviewTitle}>
+                {mode === 'confirm' ? 'Confirm Orders' : 'Pending Orders'}
               </Text>
+              <View
+                style={[
+                  styles.totalPill,
+                  mode === 'confirm' ? styles.totalPillConfirm : styles.totalPillPending,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.totalPillTxt,
+                    mode === 'confirm' ? styles.totalPillConfirmTxt : styles.totalPillPendingTxt,
+                  ]}
+                >
+                  {totalRecords}
+                </Text>
+              </View>
             </View>
 
-            <View style={styles.headerControls}>
-              {/* Mode Toggle */}
-              <View style={styles.modeSegmented}>
-                <TouchableOpacity
-                  onPress={() => {
-                    setMode('confirm');
-                    setPageIndex(1);
-                  }}
-                  style={[styles.modePill, mode === 'confirm' && styles.modePillConfirm]}
-                  activeOpacity={0.85}
+            <View style={styles.modeSegmented}>
+              <TouchableOpacity
+                onPress={() => {
+                  setMode('confirm');
+                  setPageIndex(1);
+                }}
+                style={[styles.modePill, mode === 'confirm' && styles.modePillConfirm]}
+                activeOpacity={0.85}
+              >
+                <Ionicons
+                  name="checkmark-circle-outline"
+                  size={15}
+                  color={mode === 'confirm' ? '#FFFFFF' : '#166534'}
+                />
+                <Text
+                  style={[styles.modePillTxt, mode === 'confirm' && styles.modePillTxtActive]}
                 >
-                  <Ionicons
-                    name="checkmark-circle-outline"
-                    size={15}
-                    color={mode === 'confirm' ? '#FFFFFF' : '#166534'}
-                  />
-                  <Text
-                    style={[styles.modePillTxt, mode === 'confirm' && styles.modePillTxtActive]}
-                  >
-                    Confirm
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => {
-                    setMode('pending');
-                    setPageIndex(1);
-                  }}
-                  style={[styles.modePill, mode === 'pending' && styles.modePillPending]}
-                  activeOpacity={0.85}
+                  Confirm
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setMode('pending');
+                  setPageIndex(1);
+                }}
+                style={[styles.modePill, mode === 'pending' && styles.modePillPending]}
+                activeOpacity={0.85}
+              >
+                <Ionicons
+                  name="time-outline"
+                  size={15}
+                  color={mode === 'pending' ? '#FFFFFF' : '#991B1B'}
+                />
+                <Text
+                  style={[styles.modePillTxt, mode === 'pending' && styles.modePillTxtActive]}
                 >
-                  <Ionicons
-                    name="time-outline"
-                    size={15}
-                    color={mode === 'pending' ? '#FFFFFF' : '#991B1B'}
-                  />
-                  <Text
-                    style={[styles.modePillTxt, mode === 'pending' && styles.modePillTxtActive]}
-                  >
-                    Pending
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* Calendar Date Filter */}
-              <View style={styles.dateGroup}>
-                <TouchableOpacity
-                  onPress={() => setDateModalOpen(true)}
-                  style={[styles.dateBtn, Boolean(selectedDate) && styles.dateBtnActive]}
-                  activeOpacity={0.82}
-                >
-                  <Ionicons
-                    name="calendar-outline"
-                    size={16}
-                    color={selectedDate ? '#1D4ED8' : '#334155'}
-                  />
-                  <Text style={[styles.dateBtnTxt, Boolean(selectedDate) && styles.dateBtnTxtActive]}>
-                    {isoToDisplay(selectedDate)}
-                  </Text>
-                </TouchableOpacity>
-
-                {selectedDate ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      setSelectedDate(null);
-                      setPageIndex(1);
-                    }}
-                    style={styles.clearDateBtn}
-                    hitSlop={6}
-                  >
-                    <Ionicons name="close" size={16} color="#475569" />
-                  </TouchableOpacity>
-                ) : null}
-              </View>
+                  Pending
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
         </View>
@@ -349,6 +322,11 @@ export const SellerOrdersScreen: React.FC<{
               onChangePage={setPageIndex}
               onChangePageSize={handleChangePageSize}
               onChangeSearch={handleChangeSearch}
+              onOpenDatePicker={() => setDateModalOpen(true)}
+              onSelectDate={(iso) => {
+                setSelectedDate(iso);
+                setPageIndex(1);
+              }}
               onRefresh={() =>
                 void loadOrders(
                   effectiveFilter,
@@ -420,19 +398,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
-    gap: 12,
-  },
-  titleBlock: { gap: 2 },
-  overviewTitle: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
-  breadcrumb: { fontSize: 12.5, color: '#64748B', fontWeight: '600' },
-  breadcrumbActive: { color: '#2563EB', fontWeight: '700' },
-
-  headerControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
     gap: 10,
   },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  overviewTitle: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
+  totalPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  totalPillConfirm: { backgroundColor: '#DCFCE7' },
+  totalPillPending: { backgroundColor: '#FEE2E2' },
+  totalPillTxt: { fontSize: 12, fontWeight: '800' },
+  totalPillConfirmTxt: { color: '#166534' },
+  totalPillPendingTxt: { color: '#991B1B' },
+
   modeSegmented: {
     flexDirection: 'row',
     backgroundColor: '#F1F5F9',
@@ -454,33 +434,4 @@ const styles = StyleSheet.create({
   modePillPending: { backgroundColor: '#B93822' },
   modePillTxt: { fontSize: 13, fontWeight: '700', color: '#334155' },
   modePillTxtActive: { color: '#FFFFFF', fontWeight: '800' },
-
-  dateGroup: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  dateBtn: {
-    height: 38,
-    paddingHorizontal: 12,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  dateBtnActive: {
-    borderColor: '#3B82F6',
-    backgroundColor: '#EFF6FF',
-  },
-  dateBtnTxt: { fontSize: 13, fontWeight: '700', color: '#334155' },
-  dateBtnTxtActive: { color: '#1D4ED8' },
-  clearDateBtn: {
-    width: 34,
-    height: 38,
-    borderRadius: RADIUS.md,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 });

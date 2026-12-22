@@ -1,4 +1,23 @@
-const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:5000/api/v1';
+function resolveAdminApiUrl(): string {
+  const configured = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:5000/api/v1';
+  if (typeof window !== 'undefined' && window.location?.hostname) {
+    try {
+      const parsed = new URL(configured);
+      const browserHost = window.location.hostname;
+      if (
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
+        browserHost !== parsed.hostname
+      ) {
+        return `${parsed.protocol}//${browserHost}:${parsed.port || '5000'}${parsed.pathname}`;
+      }
+    } catch {
+      // Keep configured URL
+    }
+  }
+  return configured;
+}
+
+const API_URL = resolveAdminApiUrl();
 const TOKEN_KEY = 'philowins_admin_token';
 const USER_KEY = 'philowins_admin_user';
 
@@ -717,20 +736,84 @@ export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn;
 }
 
+const REQUEST_TIMEOUT_MS = 30000;
+const GET_RETRY_DELAY_MS = 500;
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = session.token();
-  let res: Response;
-  try {
-    res = await fetch(`${API_URL}${path}`, {
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-    });
-  } catch {
-    throw new Error(`Could not reach ${API_URL}. Make sure philowins-backend is running.`);
+  const method = String(init.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 2 : 1;
+
+  let res: Response | null = null;
+  let lastNetworkErr: unknown = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      res = await fetchWithTimeout(
+        `${API_URL}${path}`,
+        {
+          ...init,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(init.headers || {}),
+          },
+        },
+        REQUEST_TIMEOUT_MS
+      );
+      if (attempt < maxAttempts && res.status >= 502 && res.status <= 504) {
+        await new Promise((r) => setTimeout(r, GET_RETRY_DELAY_MS));
+        continue;
+      }
+      break;
+    } catch (err) {
+      lastNetworkErr = err;
+      const abortedByCaller = Boolean(init.signal?.aborted);
+      if (abortedByCaller || attempt >= maxAttempts) {
+        const isTimeout =
+          err instanceof Error && err.name === 'AbortError' && !abortedByCaller;
+        if (isTimeout) {
+          throw new Error(
+            `Request timed out after ${REQUEST_TIMEOUT_MS / 1000}s while waiting for ${API_URL}. Server may be busy; please try again.`
+          );
+        }
+        throw new Error(`Could not reach ${API_URL}. Make sure philowins-backend is running.`);
+      }
+      await new Promise((r) => setTimeout(r, GET_RETRY_DELAY_MS));
+    }
   }
+
+  if (!res) {
+    throw lastNetworkErr instanceof Error
+      ? lastNetworkErr
+      : new Error(`Could not reach ${API_URL}. Make sure philowins-backend is running.`);
+  }
+
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     if (res.status === 401 && token) onUnauthorized?.();
