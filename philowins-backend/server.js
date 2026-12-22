@@ -9,7 +9,7 @@ let server;
 async function start() {
   try {
     await connectAllDatabases();
-    server = app.listen(env.port, () => {
+    server = app.listen(env.port, '0.0.0.0', () => {
       logger.info(
         {
           port: env.port,

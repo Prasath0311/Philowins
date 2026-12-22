@@ -3,14 +3,17 @@ const dotenv = require('dotenv');
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 
+const defaultDbName = (process.env.DB_NAME || '').trim();
 const REQUIRED_DBS = {
-  main: process.env.DB_DATABASE_MAIN || '__________01Philowins',
-  cart: process.env.DB_DATABASE_CART || '__________02PhilowinsCart',
-  logger: process.env.DB_DATABASE_LOGGER || '__________03PhilowinsLogger',
-  electronics: process.env.DB_DATABASE_ELECTRONICS || '__________04PhilowinsElectronics',
+  main: (process.env.DB_DATABASE_MAIN || process.env.DB_NAME_1 || defaultDbName || '__________01Philowins').trim(),
+  cart: (process.env.DB_DATABASE_CART || process.env.DB_NAME_2 || defaultDbName || '__________02PhilowinsCart').trim(),
+  logger: (process.env.DB_DATABASE_LOGGER || process.env.DB_NAME_3 || defaultDbName || '__________03PhilowinsLogger').trim(),
+  electronics: (process.env.DB_DATABASE_ELECTRONICS || process.env.DB_NAME_4 || defaultDbName || '__________04PhilowinsElectronics').trim(),
 };
 
-const authType = (process.env.DB_AUTH_TYPE || 'windows').toLowerCase();
+const rawAuthType = (process.env.DB_AUTH_TYPE || '').trim().toLowerCase();
+const hasSqlCredentials = Boolean(process.env.DB_USER && process.env.DB_PASSWORD);
+const authType = rawAuthType || (hasSqlCredentials && !process.env.DB_DOMAIN ? 'sql' : 'windows');
 if (!['windows', 'sql'].includes(authType)) {
   throw new Error(`Invalid DB_AUTH_TYPE "${authType}". Expected "windows" or "sql".`);
 }

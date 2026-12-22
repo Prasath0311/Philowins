@@ -74,7 +74,13 @@ function buildPoolConfig(databaseName) {
 
 function getSqlDriver() {
   if (env.db.authType === 'windows' && !env.db.user && !env.db.password) {
-    return require('mssql/msnodesqlv8');
+    try {
+      return require('mssql/msnodesqlv8');
+    } catch (err) {
+      throw new Error(
+        `Windows Integrated Auth driver (msnodesqlv8) is unavailable on this OS (${err.message}). Set DB_AUTH_TYPE=sql with DB_USER and DB_PASSWORD.`
+      );
+    }
   }
   return require('mssql');
 }

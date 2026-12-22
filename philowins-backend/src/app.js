@@ -11,6 +11,7 @@ const { notFoundHandler, errorHandler } = require('./middleware/error.middleware
 
 const app = express();
 
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(
   helmet({
@@ -20,6 +21,7 @@ app.use(
 app.use(
   cors({
     origin: env.corsOrigin === '*' ? true : env.corsOrigin.split(',').map((s) => s.trim()),
+    credentials: true,
   })
 );
 app.use(express.json({ limit: '1mb' }));
