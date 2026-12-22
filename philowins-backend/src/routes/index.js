@@ -8,6 +8,7 @@ const productsRoutes = require('./products.routes');
 const cartRoutes = require('./cart.routes');
 const ordersRoutes = require('./orders.routes');
 const sellerRoutes = require('./seller.routes');
+const adminRoutes = require('./admin.routes');
 
 const router = express.Router();
 
@@ -29,8 +30,9 @@ router.get('/meta/capabilities', (_req, res) => {
     success: true,
     data: {
       databaseSchemaPreserved: true,
-      supportedPortals: ['buyer', 'seller'],
+      supportedPortals: ['buyer', 'seller', 'admin'],
       superAdminSupported: false,
+      adminReadOnlySupported: true,
       wishlistSupported: false,
       limitations: {
         addressUpdate: false,
@@ -38,7 +40,9 @@ router.get('/meta/capabilities', (_req, res) => {
         addressSingleDefaultSupported: true,
         cartQuantityDecrementOrExactSet: false,
         reviewSubmitNonIntegerIds: false,
-        sellerProductEditOrDeactivate: false,
+        sellerProductEditOrDeactivate: true,
+        sellerProductDeleteSupported: true,
+        sellerImageRemoveSupported: true,
         sellerOrderFulfillmentUpdate: false,
         electronicsStockDecrementAfterPayment: false,
       },
@@ -52,6 +56,7 @@ router.use('/products', productsRoutes);
 router.use('/cart', cartRoutes);
 router.use('/orders', ordersRoutes);
 router.use('/seller', sellerRoutes);
+router.use('/admin', adminRoutes);
 
 router.all('/wishlist*', (_req, _res, next) => {
   next(

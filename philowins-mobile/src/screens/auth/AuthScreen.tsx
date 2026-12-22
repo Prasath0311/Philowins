@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -26,6 +26,7 @@ export const AuthScreen: React.FC<{
   const { signIn } = useAuth();
   const [mode, setMode] = useState<CustomerAuthMode>('login');
   const [busy, setBusy] = useState(false);
+  const submitLock = useRef(false);
 
   const [email, setEmail] = useState('');
   const [mobile, setMobile] = useState('');
@@ -40,6 +41,8 @@ export const AuthScreen: React.FC<{
   };
 
   const handleSubmit = async () => {
+    if (submitLock.current) return;
+    submitLock.current = true;
     setBusy(true);
     setInfoBanner(null);
     try {
@@ -79,16 +82,19 @@ export const AuthScreen: React.FC<{
     } catch (err) {
       showAlert('Authentication Error', (err as Error).message);
     } finally {
+      submitLock.current = false;
       setBusy(false);
     }
   };
 
   const handleRequestResetOtp = async () => {
+    if (submitLock.current) return;
     if (!mobile.trim()) {
       showAlert('Enter Mobile Number', 'Enter your 10-digit registered mobile number first.');
       switchMode('reset');
       return;
     }
+    submitLock.current = true;
     setBusy(true);
     try {
       const res = await authApi.requestCustomerOtp(mobile.trim());
@@ -99,6 +105,7 @@ export const AuthScreen: React.FC<{
     } catch (err) {
       showAlert('OTP Request Failed', (err as Error).message);
     } finally {
+      submitLock.current = false;
       setBusy(false);
     }
   };

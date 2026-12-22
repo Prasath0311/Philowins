@@ -19,11 +19,16 @@ function toIntOrZero(val) {
 
 function parseSortableTimestamp(dateStr) {
   if (!dateStr) return 0;
-  const isoCandidate = String(dateStr).trim();
-  const parsed = Date.parse(isoCandidate.replace(' ', 'T'));
-  if (Number.isFinite(parsed)) return parsed;
-  const fallback = Date.parse(isoCandidate);
-  return Number.isFinite(fallback) ? fallback : 0;
+  const raw = String(dateStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(raw)) {
+    const isoParsed = Date.parse(raw.replace(/\s+/, 'T'));
+    if (Number.isFinite(isoParsed)) return isoParsed;
+  }
+  const normalizedMeridiem = raw
+    .replace(/\s+/g, ' ')
+    .replace(/(\d)(AM|PM)\b/i, '$1 $2');
+  const parsed = Date.parse(normalizedMeridiem);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function normalizeSellerProductRow(row, segment) {
@@ -59,6 +64,18 @@ function normalizeSellerProductRow(row, segment) {
     ? Object.values(stockBySize).reduce((acc, qty) => acc + qty, 0)
     : 0;
   const totalStock = Number.isFinite(explicitStock) ? explicitStock : summedSizeStock;
+  const rawStockBySize = isElec
+    ? null
+    : {
+        XS: row.StockQuantityForXSMALL != null ? String(row.StockQuantityForXSMALL).trim() : '',
+        S: row.StockQuantityForSMALL != null ? String(row.StockQuantityForSMALL).trim() : '',
+        M: row.StockQuantityForMEDIUM != null ? String(row.StockQuantityForMEDIUM).trim() : '',
+        L: row.StockQuantityForLARGE != null ? String(row.StockQuantityForLARGE).trim() : '',
+        XL: row.StockQuantityForXTRALARGE != null ? String(row.StockQuantityForXTRALARGE).trim() : '',
+        XXL: row.StockQuantityFor2EXTRALARGE != null ? String(row.StockQuantityFor2EXTRALARGE).trim() : '',
+        XXXL: row.StockQuantityFor3EXTRALARGE != null ? String(row.StockQuantityFor3EXTRALARGE).trim() : '',
+        XXXXL: row.StockQuantityFor4EXTRALARGE != null ? String(row.StockQuantityFor4EXTRALARGE).trim() : '',
+      };
 
   return {
     segment,
@@ -67,18 +84,21 @@ function normalizeSellerProductRow(row, segment) {
     productName: row.ProductName || '',
     brandName: row.BrandName || '',
     categoryName: row.CategoryName || row.CategotyType || '',
+    categoryType: row.CategotyType || row.CategoryName || '',
     material: row.Material || '',
     color: row.Color || '',
-    size: row.Size || (isElec ? 'STD' : ''),
+    size: row.Size || '',
     pattern: row.Pattern || '',
     style: row.Style || row.ProductType || '',
     price: Number.parseFloat(row.Price || row.MRPPrice || '0') || 0,
+    mrpPrice: Number.parseFloat(row.MRPPrice || row.Price || '0') || 0,
     discount: Number.parseFloat(row.Discount || '0') || 0,
     finalPrice: Number.parseFloat(row.FinalPrice || '0') || 0,
-    isAvailable: row.IsAvailable || '',
+    isAvailable: row.IsAvailable ?? '',
     dateAdded: row.DateAdded || row.CreatedDate || '',
+    createdDate: row.CreatedDate || row.DateAdded || '',
     description: row.Description || '',
-    isActive: row.IsActive || 'Yes',
+    isActive: row.IsActive ?? '',
     gender: row.Gender || '',
     fitType: row.FitType || '',
     pantLength: row.PantLength || '',
@@ -94,13 +114,44 @@ function normalizeSellerProductRow(row, segment) {
     rank: row.Rank != null ? String(row.Rank) : '',
     sizeFlags,
     stockBySize,
+    rawStockBySize,
     totalStock,
     modelNumber: row.ModelNumber || '',
     modelName: row.ModelName || '',
+    boxContents: row.BoxContents || '',
+    ageRange: row.AgeRange || '',
+    country: row.Country || '',
+    numberOfItems: row.NumberofItems != null ? String(row.NumberofItems) : '',
+    globalTradeIdentificationNumber: row.GlobalTradeIdentificationNumber || '',
+    importerContactInformation: row.ImporterContactInformation || '',
+    manufacturerContactInformation: row.ManufacturerContactInformation || '',
+    packerContactInformation: row.PackerContactInformation || '',
+    itemTypeName: row.ItemTypeName || '',
     warranty: row.WarrantyDescription || '',
+    warrantyDescription: row.WarrantyDescription || '',
+    headphonesEarPlacement: row.HeadphonesEarPlacement || '',
+    headphoneFormFactor: row.HeadphoneFormFactor || '',
+    earpieceShape: row.EarpieceShape || '',
+    controlType: row.ControlType || '',
+    controlMethod: row.ControlMethod || '',
+    batteryCharge: row.BatteryCharge || '',
     batteryAverage: row.BatteryAverage || '',
+    impedanceUnitOfMeasure: row.ImpedanceUnitofMeasure || '',
+    noiseControl: row.NoiseControl || '',
+    frequencyRange: row.FrequencyRange || '',
+    audioDriverType: row.AudioDriverType || '',
+    audioDriverSize: row.AudioDriverSize || '',
+    headphoneJack: row.HeadphoneJack || '',
+    networkConnectivityTechnology: row.NetworkConnectivityTechnology || '',
+    wirelessTechnologyType: row.WirelessTechnologyType || '',
+    bluetoothRange: row.BluetoothRange || '',
     bluetoothVersion: row.BluetoothVersion || '',
+    normalizeProductName: row.NormalizeProductName || '',
+    productList: row.ProductList || '',
     productType: row.ProductType || '',
+    soundMode: row.SoundMode || '',
+    outputPower: row.OutputPower || '',
+    loudSpeakerFrequencyRange: row.LoudSpeakerFrequencyRange || '',
     imageUrl: buildImageUrl(row.CategoryID),
   };
 }
@@ -108,7 +159,26 @@ function normalizeSellerProductRow(row, segment) {
 function createSellerService({
   sellerRepo = sellerRepository,
   prodRepo = productsRepository,
+  prodService = null,
 } = {}) {
+  const activeProdService = prodService || (sellerRepo === sellerRepository ? productsService : null);
+  const sortCombinedProducts = (list, sortBy = 'newest') => {
+    list.sort((a, b) => {
+      if (sortBy === 'price_asc') return (a.finalPrice || 0) - (b.finalPrice || 0);
+      if (sortBy === 'price_desc') return (b.finalPrice || 0) - (a.finalPrice || 0);
+      if (sortBy === 'stock_asc') return (a.totalStock || 0) - (b.totalStock || 0);
+      if (sortBy === 'stock_desc') return (b.totalStock || 0) - (a.totalStock || 0);
+      if (sortBy === 'name_asc') return String(a.productName || '').localeCompare(String(b.productName || ''));
+      const tsDiff = parseSortableTimestamp(b.dateAdded) - parseSortableTimestamp(a.dateAdded);
+      if (sortBy === 'oldest') {
+        if (tsDiff !== 0) return -tsDiff;
+        return String(a.categoryId).localeCompare(String(b.categoryId));
+      }
+      if (tsDiff !== 0) return tsDiff;
+      return String(b.categoryId).localeCompare(String(a.categoryId));
+    });
+    return list;
+  };
   return {
     async getDashboard(ownerEmail, dateStr) {
       const targetDate = dateStr || new Date().toISOString().slice(0, 10);
@@ -152,52 +222,151 @@ function createSellerService({
       };
     },
 
-    async listProducts(ownerEmail, { segment = 'all', date, pageIndex = 1, pageSize = 20 }) {
+    async listProducts(
+      ownerEmail,
+      {
+        segment = 'all',
+        status = 'active',
+        date,
+        search,
+        q,
+        categoryName,
+        brandName,
+        stockStatus = 'all',
+        minPrice,
+        maxPrice,
+        sortBy = 'newest',
+        pageIndex = 1,
+        pageSize = 20,
+      }
+    ) {
       const normalizedSegment = String(segment || 'all').trim().toLowerCase();
+      const searchText = String(search ?? q ?? '').trim();
+      const hasExtraFilters = Boolean(
+        categoryName ||
+          brandName ||
+          (stockStatus && stockStatus !== 'all') ||
+          minPrice !== undefined ||
+          maxPrice !== undefined ||
+          (sortBy && sortBy !== 'newest')
+      );
+      const extraFilters = hasExtraFilters
+        ? { categoryName, brandName, stockStatus, minPrice, maxPrice, sortBy }
+        : undefined;
 
       if (normalizedSegment === 'all') {
-        const fetchLimit = Math.min(pageIndex * pageSize, 100);
-        const perSegmentResults = await Promise.all(
-          ALL_SEGMENTS.map(async (segKey) => {
-            const cfg = SEGMENT_CONFIG[segKey];
-            const res = await sellerRepo.listSellerProductsPaged(
-              ownerEmail,
-              cfg,
-              1,
-              fetchLimit,
-              date
-            );
-            return { segKey, rows: res.rows || [], totalRecords: Number(res.totalRecords || 0) };
-          })
-        );
-
-        const segmentCounts = {};
+        const fetchLimit = Math.min(pageIndex * pageSize, 2000);
+        let segmentCounts = {};
         let totalRecords = 0;
         const combined = [];
+        const seenKeys = new Set();
 
-        for (const res of perSegmentResults) {
-          segmentCounts[res.segKey] = res.totalRecords;
-          totalRecords += res.totalRecords;
-          for (const row of res.rows) {
-            combined.push(normalizeSellerProductRow(row, res.segKey));
+        if (typeof sellerRepo.listAllMainProductsPaged === 'function') {
+          const [mainRes, elecRes] = await Promise.all([
+            sellerRepo.listAllMainProductsPaged(ownerEmail, {
+              status,
+              date,
+              search: searchText,
+              categoryName,
+              brandName,
+              stockStatus,
+              minPrice,
+              maxPrice,
+              sortBy,
+              fetchLimit,
+            }),
+            sellerRepo.listSellerProductsPaged(
+              ownerEmail,
+              SEGMENT_CONFIG.electronics,
+              1,
+              fetchLimit,
+              date,
+              status,
+              searchText,
+              extraFilters || {}
+            ),
+          ]);
+
+          segmentCounts = {
+            ...mainRes.segmentCounts,
+            electronics: Number(elecRes.totalRecords || 0),
+          };
+          totalRecords =
+            segmentCounts.womens +
+            segmentCounts.mens +
+            segmentCounts.girls +
+            segmentCounts.boys +
+            segmentCounts.electronics;
+
+          for (const row of mainRes.rows || []) {
+            const segKey = row.SegKey || 'womens';
+            const normalized = normalizeSellerProductRow(row, segKey);
+            const dedupeKey = `${segKey}_${normalized.categoryId}`;
+            if (!seenKeys.has(dedupeKey)) {
+              seenKeys.add(dedupeKey);
+              combined.push(normalized);
+            }
+          }
+          for (const row of elecRes.rows || []) {
+            const normalized = normalizeSellerProductRow(row, 'electronics');
+            const dedupeKey = `electronics_${normalized.categoryId}`;
+            if (!seenKeys.has(dedupeKey)) {
+              seenKeys.add(dedupeKey);
+              combined.push(normalized);
+            }
+          }
+        } else {
+          const perSegmentResults = await Promise.all(
+            ALL_SEGMENTS.map(async (segKey) => {
+              const cfg = SEGMENT_CONFIG[segKey];
+              const res = await sellerRepo.listSellerProductsPaged(
+                ownerEmail,
+                cfg,
+                1,
+                fetchLimit,
+                date,
+                status,
+                searchText,
+                extraFilters
+              );
+              return { segKey, rows: res.rows || [], totalRecords: Number(res.totalRecords || 0) };
+            })
+          );
+
+          for (const res of perSegmentResults) {
+            segmentCounts[res.segKey] = res.totalRecords;
+            totalRecords += res.totalRecords;
+            for (const row of res.rows) {
+              const normalized = normalizeSellerProductRow(row, res.segKey);
+              const dedupeKey = `${res.segKey}_${normalized.categoryId}`;
+              if (!seenKeys.has(dedupeKey)) {
+                seenKeys.add(dedupeKey);
+                combined.push(normalized);
+              }
+            }
           }
         }
 
-        combined.sort((a, b) => {
-          const tsDiff = parseSortableTimestamp(b.dateAdded) - parseSortableTimestamp(a.dateAdded);
-          if (tsDiff !== 0) return tsDiff;
-          return String(b.categoryId).localeCompare(String(a.categoryId));
-        });
+        sortCombinedProducts(combined, sortBy);
 
+        const totalPages = Math.max(1, Math.ceil(totalRecords / pageSize));
         const start = (pageIndex - 1) * pageSize;
+        const pageItems = combined.slice(start, start + pageSize);
+        activeProdService?.prewarmSlotOneImages?.(pageItems.map((i) => i.categoryId));
+
         return {
           segment: 'all',
+          status,
           date: date || null,
+          search: searchText || null,
+          sortBy,
+          stockStatus,
           pageIndex,
           pageSize,
           totalRecords,
+          totalPages,
           segmentCounts,
-          items: combined.slice(start, start + pageSize),
+          items: pageItems,
         };
       }
 
@@ -211,16 +380,76 @@ function createSellerService({
         cfg,
         pageIndex,
         pageSize,
-        date
+        date,
+        status,
+        searchText,
+        extraFilters
       );
+
+      const seenSeg = new Set();
+      const dedupedItems = [];
+      for (const row of rows || []) {
+        const item = normalizeSellerProductRow(row, cfg.segment);
+        if (!seenSeg.has(item.categoryId)) {
+          seenSeg.add(item.categoryId);
+          dedupedItems.push(item);
+        }
+      }
+
+      activeProdService?.prewarmSlotOneImages?.(dedupedItems.map((i) => i.categoryId));
 
       return {
         segment: cfg.segment,
+        status,
         date: date || null,
+        search: searchText || null,
+        sortBy,
+        stockStatus,
         pageIndex,
         pageSize,
         totalRecords,
-        items: (rows || []).map((row) => normalizeSellerProductRow(row, cfg.segment)),
+        totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
+        items: dedupedItems,
+      };
+    },
+
+    async getProductDetail(ownerEmail, categoryId) {
+      const cfg = resolveSegmentByCategoryId(categoryId);
+      if (!cfg) {
+        throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
+      }
+
+      const row = sellerRepo.getSellerProductDetailRaw
+        ? await sellerRepo.getSellerProductDetailRaw(cfg, ownerEmail, categoryId)
+        : await prodRepo.getProductDetailRaw(cfg, categoryId);
+
+      if (!row) {
+        throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
+      }
+
+      const productOwner = row.OwnerEmailId || row.OwnerEmailID || '';
+      if (
+        productOwner &&
+        productOwner.toLowerCase() !== ownerEmail.toLowerCase() &&
+        productOwner.toLowerCase() !== ownerEmail.slice(0, 25).toLowerCase()
+      ) {
+        throw new AppError('You do not own this product.', 403, 'FORBIDDEN');
+      }
+
+      const imageSlots = [];
+      for (let slot = 1; slot <= 5; slot += 1) {
+        const present = row[`hasImg${slot}`] || row[`img${slot}`] || row[`Img${slot}`];
+        if (present) {
+          imageSlots.push({
+            slot,
+            imageUrl: buildProductImagePath(categoryId, slot),
+          });
+        }
+      }
+
+      return {
+        ...normalizeSellerProductRow(row, cfg.segment),
+        imageSlots,
       };
     },
 
@@ -235,10 +464,98 @@ function createSellerService({
           ? await sellerRepo.createElectronicsProduct(ownerEmail, payload)
           : await sellerRepo.createApparelProduct(cfg, ownerEmail, payload);
 
+      productsService.invalidateProductImageCache(categoryId);
+      productsService.invalidateHomeCache?.();
       return {
         categoryId,
         segment: cfg.segment,
         message: 'Product created. Upload up to 5 images using PUT /api/v1/seller/products/:categoryId/images/:slot.',
+      };
+    },
+
+    async updateProduct(ownerEmail, categoryId, patch) {
+      const cfg = resolveSegmentByCategoryId(categoryId);
+      if (!cfg) {
+        throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
+      }
+
+      const isElec = cfg.segment === 'electronics';
+      const normalizedPatch = { ...patch };
+
+      if (!isElec && normalizedPatch.price !== undefined && normalizedPatch.price !== '' && normalizedPatch.finalPrice === undefined && normalizedPatch.discount !== undefined) {
+        const mrp = Number(normalizedPatch.price);
+        const disc = Number(normalizedPatch.discount || 0);
+        if (mrp > 0 && disc >= 0 && disc <= 95) {
+          normalizedPatch.finalPrice = Math.round(mrp * (1 - disc / 100) * 100) / 100;
+        }
+      }
+      if (isElec) {
+        const mrpInput = normalizedPatch.mrpPrice !== undefined && normalizedPatch.mrpPrice !== ''
+          ? normalizedPatch.mrpPrice
+          : normalizedPatch.price;
+        if (mrpInput !== undefined && mrpInput !== '') {
+          normalizedPatch.mrpPrice = mrpInput;
+          if (normalizedPatch.finalPrice === undefined && normalizedPatch.discount !== undefined) {
+            const mrp = Number(mrpInput);
+            const disc = Number(normalizedPatch.discount || 0);
+            if (mrp > 0 && disc >= 0 && disc <= 95) {
+              normalizedPatch.finalPrice = Math.round(mrp * (1 - disc / 100) * 100) / 100;
+            }
+          }
+        }
+      }
+
+      const updated = isElec
+        ? await sellerRepo.updateElectronicsProduct(ownerEmail, categoryId, normalizedPatch)
+        : await sellerRepo.updateApparelProduct(cfg, ownerEmail, categoryId, normalizedPatch);
+
+      if (!updated) {
+        throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
+      }
+
+      productsService.invalidateProductImageCache(categoryId);
+      productsService.invalidateHomeCache?.();
+      return this.getProductDetail(ownerEmail, categoryId).catch(() => ({
+        categoryId,
+        segment: cfg.segment,
+        updated: true,
+      }));
+    },
+
+    async toggleProductStatus(ownerEmail, categoryId, isActive) {
+      const cfg = resolveSegmentByCategoryId(categoryId);
+      if (!cfg) {
+        throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
+      }
+
+      const updated = await sellerRepo.setSellerProductActive(cfg, ownerEmail, categoryId, isActive);
+      if (!updated) {
+        throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
+      }
+
+      productsService.invalidateProductImageCache(categoryId);
+      productsService.invalidateHomeCache?.();
+      return { categoryId, segment: cfg.segment, isActive };
+    },
+
+    async deleteProduct(ownerEmail, categoryId) {
+      const cfg = resolveSegmentByCategoryId(categoryId);
+      if (!cfg) {
+        throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
+      }
+
+      const res = await sellerRepo.deleteSellerProduct(cfg, ownerEmail, categoryId);
+      if (!res) {
+        throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
+      }
+
+      productsService.invalidateProductImageCache(categoryId);
+      productsService.invalidateHomeCache?.();
+      return {
+        categoryId,
+        segment: cfg.segment,
+        deleted: true,
+        mode: res.mode,
       };
     },
 
@@ -252,13 +569,19 @@ function createSellerService({
         throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
       }
 
-      const detail = await prodRepo.getProductDetailRaw(cfg, categoryId);
+      const detail = sellerRepo.getSellerProductDetailRaw
+        ? await sellerRepo.getSellerProductDetailRaw(cfg, ownerEmail, categoryId)
+        : await prodRepo.getProductDetailRaw(cfg, categoryId);
       if (!detail) {
         throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
       }
 
       const productOwner = detail.OwnerEmailId || detail.OwnerEmailID || '';
-      if (productOwner.toLowerCase() !== ownerEmail.toLowerCase()) {
+      if (
+        productOwner &&
+        productOwner.toLowerCase() !== ownerEmail.toLowerCase() &&
+        productOwner.toLowerCase() !== ownerEmail.slice(0, 25).toLowerCase()
+      ) {
         throw new AppError('You do not own this product.', 403, 'FORBIDDEN');
       }
 
@@ -271,19 +594,95 @@ function createSellerService({
       };
     },
 
-    async listOrders(ownerEmail, { filter, pageIndex, pageSize }) {
-      const { rows, totalRecords } = await sellerRepo.listSellerOrdersPaged(
-        ownerEmail,
-        filter,
-        pageIndex,
-        pageSize
-      );
+    async removeImage(ownerEmail, categoryId, slot) {
+      const cfg = resolveSegmentByCategoryId(categoryId);
+      if (!cfg) {
+        throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
+      }
+
+      const detail = sellerRepo.getSellerProductDetailRaw
+        ? await sellerRepo.getSellerProductDetailRaw(cfg, ownerEmail, categoryId)
+        : await prodRepo.getProductDetailRaw(cfg, categoryId);
+      if (!detail) {
+        throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
+      }
+
+      const productOwner = detail.OwnerEmailId || detail.OwnerEmailID || '';
+      if (
+        productOwner &&
+        productOwner.toLowerCase() !== ownerEmail.toLowerCase() &&
+        productOwner.toLowerCase() !== ownerEmail.slice(0, 25).toLowerCase()
+      ) {
+        throw new AppError('You do not own this product.', 403, 'FORBIDDEN');
+      }
+
+      await sellerRepo.clearProductImageSlot(cfg, categoryId, slot);
+      productsService.invalidateProductImageCache(categoryId, slot);
+      return {
+        categoryId,
+        slot,
+        removed: true,
+      };
+    },
+
+    async listOrders(
+      ownerEmail,
+      { filter, date, search, q, paymentMode = 'all', sortBy = 'newest', pageIndex, pageSize }
+    ) {
+      const searchText = String(search ?? q ?? '').trim();
+      const hasExtra = Boolean((paymentMode && paymentMode !== 'all') || (sortBy && sortBy !== 'newest'));
+      const args = [ownerEmail, filter, pageIndex, pageSize, date, searchText];
+      if (hasExtra) args.push({ paymentMode, sortBy });
+      const { rows, totalRecords } = await sellerRepo.listSellerOrdersPaged(...args);
+      const items = rows.map(normalizeOrderRow);
+      activeProdService?.prewarmSlotOneImages?.(items.map((i) => i.categoryId));
       return {
         filter,
+        date: date || null,
+        search: searchText || null,
+        paymentMode,
+        sortBy,
         pageIndex,
         pageSize,
         totalRecords,
-        items: rows.map(normalizeOrderRow),
+        totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
+        items,
+      };
+    },
+
+    async updateOrderPacking(ownerEmail, orderId, { packingStatus, itemId }) {
+      const res = await sellerRepo.updateSellerOrderPacking(
+        ownerEmail,
+        orderId,
+        packingStatus,
+        itemId
+      );
+      if (!res || res.rowsAffected === 0) {
+        throw new AppError(`Order "${orderId}" not found for your seller account.`, 404, 'ORDER_NOT_FOUND');
+      }
+      return {
+        orderId,
+        itemId: itemId || null,
+        packingStatus: res.packingStatus,
+        packingDate: res.packingDate,
+      };
+    },
+
+    async getProfile(ownerEmail) {
+      const row = await sellerRepo.getSellerProfileDetails(ownerEmail);
+      if (!row) {
+        throw new AppError('Seller profile not found.', 404, 'SELLER_NOT_FOUND');
+      }
+      return {
+        id: row.id,
+        userName: row.UserName || '',
+        email: row.Emailid || ownerEmail,
+        mobile: row.Mobile || '',
+        registrationDate: row.Acc_CreatedDate || '',
+        activeStatus: row.ActiveStatus || '',
+        extendedProfileSupported: false,
+        missingTablesNote:
+          'Business Information, Bank Account Information, and Seller Photo/Banner tables do not exist in the 4 restored SQL Server databases.',
       };
     },
 

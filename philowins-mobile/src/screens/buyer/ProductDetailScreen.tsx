@@ -20,6 +20,7 @@ import { useCart } from '../../context/CartContext';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import type { ProductCardItem, ProductDetail } from '../../types/api.types';
+import { PageDots, PressableScale, useToast } from '../../ui';
 import { showAlert } from '../../utils/alert';
 import { formatInr } from '../../utils/currency';
 
@@ -97,12 +98,16 @@ export const ProductDetailScreen: React.FC<{
   onGoToCart,
   onGoToCheckout,
 }) => {
-  const { isTablet, contentWidth } = useResponsiveLayout();
+  const { isTablet, contentWidth, width: winW } = useResponsiveLayout();
   const { user } = useAuth();
   const { itemCount, setCartState } = useCart();
+  const toast = useToast();
 
   const mainScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const mobileGalleryRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const zoomRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const addLock = useRef(false);
+  const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [relatedItems, setRelatedItems] = useState<ProductCardItem[]>([]);
@@ -112,12 +117,29 @@ export const ProductDetailScreen: React.FC<{
   const [zoomOpen, setZoomOpen] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<DetailTab>('details');
   const [adding, setAdding] = useState(false);
+  const [justAdded, setJustAdded] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    return () => {
+      if (addedTimer.current) clearTimeout(addedTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (zoomOpen && winW > 0) {
+      const id = requestAnimationFrame(() => {
+        zoomRef.current?.scrollTo({ x: activeImgIdx * winW, animated: false });
+      });
+      return () => cancelAnimationFrame(id);
+    }
+  }, [zoomOpen, winW]);
 
   useEffect(() => {
     let active = true;
     setActiveImgIdx(0);
     setQuantity(1);
+    setJustAdded(false);
     setActiveTab('details');
     mainScrollRef.current?.scrollTo({ y: 0, animated: false });
 
@@ -230,12 +252,28 @@ export const ProductDetailScreen: React.FC<{
     }
   };
 
+  const selectZoomImage = (idx: number) => {
+    setActiveImgIdx(idx);
+    if (winW > 0) {
+      zoomRef.current?.scrollTo({ x: idx * winW, animated: true });
+    }
+  };
+
+  const handleZoomScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!winW) return;
+    const idx = Math.round(e.nativeEvent.contentOffset.x / winW);
+    if (idx >= 0 && product && idx < product.images.length) {
+      setActiveImgIdx(idx);
+    }
+  };
+
   const handleAddToCart = async (goCheckoutAfter: boolean) => {
     if (!user || user.role !== 'customer') {
       onRequireAuth();
       return;
     }
-    if (!product) return;
+    if (!product || addLock.current || adding) return;
+    addLock.current = true;
     setAdding(true);
     try {
       const updated = await cartApi.addItem({
@@ -245,26 +283,32 @@ export const ProductDetailScreen: React.FC<{
         color: product.color,
       });
       setCartState(updated);
-      if (goCheckoutAfter) onGoToCheckout();
-      else {
-        showAlert('Added to Cart', `${product.productName} (${selectedSize} × ${quantity}) added.`, [
-          { text: 'Continue Shopping' },
-          { text: 'Go to Cart', onPress: onGoToCart },
-        ]);
+      if (goCheckoutAfter) {
+        onGoToCheckout();
+      } else {
+        setJustAdded(true);
+        if (addedTimer.current) clearTimeout(addedTimer.current);
+        addedTimer.current = setTimeout(() => setJustAdded(false), 1800);
+        toast.success(`${product.productName} (${selectedSize || 'STD'} × ${quantity}) added`, {
+          actionLabel: 'View Cart',
+          onAction: onGoToCart,
+        });
       }
     } catch (err) {
       const error = err as Error & { code?: string };
       if (error.code === 'ITEM_ALREADY_IN_CART') {
         if (goCheckoutAfter) onGoToCheckout();
-        else
-          showAlert('Already in Cart', 'This item and size is already in your shopping cart.', [
-            { text: 'OK' },
-            { text: 'View Cart', onPress: onGoToCart },
-          ]);
+        else {
+          toast.info('This item and size is already in your cart.', {
+            actionLabel: 'View Cart',
+            onAction: onGoToCart,
+          });
+        }
       } else {
         showAlert('Unable to Add', error.message);
       }
     } finally {
+      addLock.current = false;
       setAdding(false);
     }
   };
@@ -408,14 +452,15 @@ export const ProductDetailScreen: React.FC<{
         {images.map((uri, idx) => {
           const active = idx === activeImgIdx;
           return (
-            <TouchableOpacity
+            <PressableScale
               key={`${uri}_vt_${idx}`}
               onPress={() => setActiveImgIdx(idx)}
+              haptic="selection"
+              scaleTo={0.95}
               style={[styles.vertThumbBox, active && styles.thumbBoxActive]}
-              activeOpacity={0.85}
             >
               <SmartProductImage uri={uri} style={styles.thumbImg} resizeMode="contain" />
-            </TouchableOpacity>
+            </PressableScale>
           );
         })}
       </ScrollView>
@@ -472,6 +517,8 @@ export const ProductDetailScreen: React.FC<{
         </TouchableOpacity>
       </View>
 
+      <PageDots count={images.length} activeIndex={activeImgIdx} style={styles.galleryDots} />
+
       {images.length > 1 && (
         <ScrollView
           horizontal
@@ -481,14 +528,15 @@ export const ProductDetailScreen: React.FC<{
           {images.map((uri, idx) => {
             const active = idx === activeImgIdx;
             return (
-              <TouchableOpacity
+              <PressableScale
                 key={`${uri}_ht_${idx}`}
                 onPress={() => handleSelectImage(idx)}
+                haptic="selection"
+                scaleTo={0.95}
                 style={[styles.horizThumbBox, active && styles.thumbBoxActive]}
-                activeOpacity={0.85}
               >
                 <SmartProductImage uri={uri} style={styles.thumbImg} resizeMode="contain" />
-              </TouchableOpacity>
+              </PressableScale>
             );
           })}
         </ScrollView>
@@ -657,7 +705,7 @@ export const ProductDetailScreen: React.FC<{
         activeOpacity={0.86}
       >
         <Text style={styles.actionPillText}>
-          {adding ? 'ADDING TO CART...' : 'ADD TO CART'}
+          {adding ? 'ADDING TO CART...' : justAdded ? 'ADDED TO CART ✓' : 'ADD TO CART'}
         </Text>
       </TouchableOpacity>
 
@@ -694,7 +742,10 @@ export const ProductDetailScreen: React.FC<{
 
       <ScrollView
         ref={mainScrollRef}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          !isTablet && styles.scrollContentStickyPad,
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* Product Top Hero Section: Two-column on Tablet, App Stack on Phone */}
@@ -813,6 +864,45 @@ export const ProductDetailScreen: React.FC<{
         )}
       </ScrollView>
 
+      {!isTablet ? (
+        <SafeAreaView edges={['bottom']} style={styles.stickySafe}>
+          <View style={styles.stickyBar}>
+            <View style={styles.stickyPriceCol}>
+              <Text style={styles.stickyPriceLabel} numberOfLines={1}>
+                {product.totalStock > 0 ? 'Total price' : 'Out of stock'}
+              </Text>
+              <View style={styles.stickyPriceRow}>
+                <Text style={styles.stickyFinalPrice}>
+                  {formatInr(product.finalPrice)}
+                </Text>
+                {product.price > product.finalPrice ? (
+                  <Text style={styles.stickyMrp}>{formatInr(product.price)}</Text>
+                ) : null}
+              </View>
+            </View>
+            <PressableScale
+              onPress={() => void handleAddToCart(false)}
+              disabled={adding || product.totalStock <= 0}
+              haptic="medium"
+              style={[
+                styles.stickyAddBtn,
+                justAdded && styles.stickyAddedBtn,
+                (adding || product.totalStock <= 0) && styles.pillDisabled,
+              ]}
+            >
+              <Ionicons
+                name={justAdded ? 'checkmark-circle' : 'cart-outline'}
+                size={18}
+                color={COLORS.textInverse}
+              />
+              <Text style={styles.stickyAddText}>
+                {justAdded ? 'Added' : adding ? 'Adding...' : 'Add to cart'}
+              </Text>
+            </PressableScale>
+          </View>
+        </SafeAreaView>
+      ) : null}
+
       {/* Fullscreen Image Zoom Viewer */}
       <Modal
         visible={zoomOpen}
@@ -836,13 +926,48 @@ export const ProductDetailScreen: React.FC<{
             </View>
 
             <View style={styles.zoomMainWrap}>
-              <SmartProductImage
-                uri={currentUri}
-                style={styles.zoomFullImg}
-                resizeMode="contain"
-                fallbackIconSize={52}
-              />
+              <ScrollView
+                ref={zoomRef}
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                onMomentumScrollEnd={handleZoomScroll}
+                onLayout={() => {
+                  if (winW > 0) {
+                    zoomRef.current?.scrollTo({ x: activeImgIdx * winW, animated: false });
+                  }
+                }}
+                style={styles.zoomPager}
+              >
+                {images.map((uri, idx) => (
+                  <ScrollView
+                    key={`${uri}_zoom_slide_${idx}`}
+                    style={{ width: winW || 360, flex: 1 }}
+                    contentContainerStyle={[styles.zoomSlideInner, { width: winW || 360 }]}
+                    maximumZoomScale={3}
+                    minimumZoomScale={1}
+                    centerContent
+                    showsHorizontalScrollIndicator={false}
+                    showsVerticalScrollIndicator={false}
+                  >
+                    <SmartProductImage
+                      uri={uri}
+                      style={styles.zoomFullImg}
+                      resizeMode="contain"
+                      fallbackIconSize={52}
+                    />
+                  </ScrollView>
+                ))}
+              </ScrollView>
             </View>
+
+            <PageDots
+              count={images.length}
+              activeIndex={activeImgIdx}
+              activeColor={COLORS.brandYellow}
+              inactiveColor="rgba(255,255,255,0.35)"
+              style={styles.zoomDots}
+            />
 
             {images.length > 1 && (
               <ScrollView
@@ -851,16 +976,18 @@ export const ProductDetailScreen: React.FC<{
                 contentContainerStyle={styles.zoomThumbRow}
               >
                 {images.map((uri, idx) => (
-                  <TouchableOpacity
+                  <PressableScale
                     key={`${uri}_zoom_${idx}`}
-                    onPress={() => setActiveImgIdx(idx)}
+                    onPress={() => selectZoomImage(idx)}
+                    haptic="selection"
+                    scaleTo={0.95}
                     style={[
                       styles.zoomThumbBox,
                       idx === activeImgIdx && styles.thumbBoxActive,
                     ]}
                   >
                     <SmartProductImage uri={uri} style={styles.thumbImg} resizeMode="contain" />
-                  </TouchableOpacity>
+                  </PressableScale>
                 ))}
               </ScrollView>
             )}
@@ -876,6 +1003,8 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   loadingText: { marginTop: 10, fontSize: 13, color: COLORS.textSecondary },
   scrollContent: { paddingBottom: 32 },
+  scrollContentStickyPad: { paddingBottom: 92 },
+  galleryDots: { marginTop: 8 },
 
   appHeaderSafe: { backgroundColor: COLORS.charcoalDark },
   appHeaderBar: {
@@ -1498,6 +1627,16 @@ const styles = StyleSheet.create({
   },
   zoomMainWrap: {
     flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomPager: {
+    flex: 1,
+    width: '100%',
+  },
+  zoomSlideInner: {
+    flexGrow: 1,
+    width: '100%',
     paddingHorizontal: SPACING.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1505,6 +1644,9 @@ const styles = StyleSheet.create({
   zoomFullImg: {
     width: '100%',
     height: '100%',
+  },
+  zoomDots: {
+    marginBottom: 10,
   },
   zoomThumbRow: {
     paddingHorizontal: SPACING.md,
@@ -1519,5 +1661,65 @@ const styles = StyleSheet.create({
     padding: 4,
     borderWidth: 1,
     borderColor: COLORS.border,
+  },
+  stickySafe: {
+    backgroundColor: COLORS.surface,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 10,
+  },
+  stickyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 10,
+  },
+  stickyPriceCol: {
+    flex: 1,
+  },
+  stickyPriceLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  stickyPriceRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
+  },
+  stickyFinalPrice: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  stickyMrp: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    textDecorationLine: 'line-through',
+  },
+  stickyAddBtn: {
+    minHeight: 44,
+    minWidth: 148,
+    paddingHorizontal: 18,
+    borderRadius: RADIUS.pill,
+    backgroundColor: '#FFA000',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  stickyAddedBtn: {
+    backgroundColor: COLORS.successGreen,
+  },
+  stickyAddText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.textInverse,
   },
 });

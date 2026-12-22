@@ -11,6 +11,7 @@ const {
   customerPasswordResetSchema,
   sellerRegisterSchema,
   sellerLoginSchema,
+  adminLoginSchema,
   sellerPasswordResetSchema,
 } = require('../validators/auth.validator');
 
@@ -25,6 +26,7 @@ router.post('/customer/password/reset', authLimiter, validate(customerPasswordRe
 router.post('/seller/register', otpLimiter, validate(sellerRegisterSchema), authController.registerSeller);
 router.post('/seller/verify-otp', authLimiter, validate(verifyOtpSchema), authController.verifySellerOtp);
 router.post('/seller/login', authLimiter, validate(sellerLoginSchema), authController.loginSeller);
+router.post('/admin/login', authLimiter, validate(adminLoginSchema), authController.loginAdmin);
 router.post('/seller/otp/request', otpLimiter, validate(otpRequestSchema), authController.requestSellerOtp);
 router.post('/seller/password/reset', authLimiter, validate(sellerPasswordResetSchema), authController.resetSellerPassword);
 

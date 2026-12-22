@@ -59,16 +59,69 @@ function normalizeCard(row, forcedSegment) {
   };
 }
 
+const GENERIC_SEGMENT_NAMES = new Set(['', 'kids', 'womens', 'mens', 'boys', 'girls', 'electronics']);
+
+function getProductGroupKey(row) {
+  const cat = String(row.CategoryName || row.CategotyType || '').trim();
+  const prod = String(row.ProductName || row.ProductList || row.ProductType || '').trim();
+  if (!GENERIC_SEGMENT_NAMES.has(cat.toLowerCase())) {
+    return cat.toLowerCase();
+  }
+  return prod.toLowerCase();
+}
+
 function takeBalancedFour(primaryRows, fallbackRows, segment) {
   const merged = [...primaryRows, ...fallbackRows];
-  const seen = new Set();
+  const seenIds = new Set();
+  const seenCategories = new Set();
   const out = [];
+
+  // Pass 1: maximize distinct sub-category variety (ProductName when CategoryName is a top-level segment)
   for (const row of merged) {
     const id = row.CategoryID;
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
+    if (!id || seenIds.has(id)) continue;
+    const catKey = getProductGroupKey(row);
+    if (catKey && seenCategories.has(catKey)) continue;
+    seenIds.add(id);
+    if (catKey) seenCategories.add(catKey);
+    out.push(normalizeCard(row, segment));
+    if (out.length === 4) return out;
+  }
+
+  // Pass 2: fill any remaining bento slots from remaining active items
+  for (const row of merged) {
+    const id = row.CategoryID;
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
     out.push(normalizeCard(row, segment));
     if (out.length === 4) break;
+  }
+  return out;
+}
+
+function buildCarouselItems(bentoItems, rows, segment, limit = 8) {
+  const bentoIds = new Set((bentoItems || []).map((i) => i.categoryId));
+  const seenIds = new Set();
+  const out = [];
+
+  // Prefer active products not already displayed in this segment's Bento block
+  for (const row of rows || []) {
+    const id = row.CategoryID;
+    if (!id || seenIds.has(id) || bentoIds.has(id)) continue;
+    seenIds.add(id);
+    out.push(normalizeCard(row, segment));
+    if (out.length >= limit) return out;
+  }
+
+  // Only fall back to Bento items when zero non-Bento active products exist
+  if (out.length === 0) {
+    for (const row of rows || []) {
+      const id = row.CategoryID;
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
+      out.push(normalizeCard(row, segment));
+      if (out.length >= limit) break;
+    }
   }
   return out;
 }
@@ -103,11 +156,14 @@ function createProductsService({ repo = productsRepository } = {}) {
   let publicHomeCache = null;
   let publicHomeCachedAt = 0;
   let homeRefreshInFlight = null;
-  const HOME_CACHE_TTL_MS = 5 * 60 * 1000;
+  const HOME_CACHE_TTL_MS = 15 * 1000;
 
   const imageCache = new Map();
-  const IMAGE_CACHE_MAX = 250;
+  const inFlightImages = new Map();
+  const lookupCache = new Map();
+  const IMAGE_CACHE_MAX = 1500;
   const IMAGE_CACHE_TTL_MS = 10 * 60 * 1000;
+  const LOOKUP_CACHE_TTL_MS = 60 * 1000;
 
   async function refreshHomePayload() {
     if (homeRefreshInFlight) {
@@ -153,25 +209,25 @@ function createProductsService({ repo = productsRepository } = {}) {
           id: 'carousel-girls',
           title: 'Elegant Baby Girl Wear',
           segment: 'girls',
-          items: raw.carousels.girls.slice(0, 8).map((row) => normalizeCard(row, 'girls')),
+          items: buildCarouselItems(bentoSections[0].items, raw.carousels.girls, 'girls'),
         },
         {
           id: 'carousel-boys',
           title: 'Trendy Looks for Boys',
           segment: 'boys',
-          items: raw.carousels.boys.slice(0, 8).map((row) => normalizeCard(row, 'boys')),
+          items: buildCarouselItems(bentoSections[2].items, raw.carousels.boys, 'boys'),
         },
         {
           id: 'carousel-womens',
           title: 'Trendy Outfits for Women',
           segment: 'womens',
-          items: raw.carousels.womens.slice(0, 8).map((row) => normalizeCard(row, 'womens')),
+          items: buildCarouselItems(bentoSections[1].items, raw.carousels.womens, 'womens'),
         },
         {
           id: 'carousel-mens',
           title: 'Dress Sharp, Look Smart',
           segment: 'mens',
-          items: raw.carousels.mens.slice(0, 8).map((row) => normalizeCard(row, 'mens')),
+          items: buildCarouselItems(bentoSections[3].items, raw.carousels.mens, 'mens'),
         },
       ];
 
@@ -201,10 +257,7 @@ function createProductsService({ repo = productsRepository } = {}) {
   }
 
   async function buildBaseHomePayload() {
-    if (publicHomeCache) {
-      if (Date.now() - publicHomeCachedAt >= HOME_CACHE_TTL_MS) {
-        refreshHomePayload().catch(() => undefined);
-      }
+    if (publicHomeCache && Date.now() - publicHomeCachedAt < HOME_CACHE_TTL_MS) {
       return publicHomeCache;
     }
     return refreshHomePayload();
@@ -225,43 +278,132 @@ function createProductsService({ repo = productsRepository } = {}) {
         throw new AppError(`Unsupported catalog segment "${segmentName}".`, 400, 'INVALID_SEGMENT');
       }
 
+      const page = Number(query.page || 1);
+      const pageSize = Number(query.pageSize || 20);
       const { rows, totalRecords } = await repo.getSegmentProducts({
         segmentCfg: cfg,
         categoryName: query.categoryName,
         gender: query.gender,
         productName: query.productName,
         productList: query.productList,
-        page: query.page,
-        pageSize: query.pageSize,
+        search: query.search ?? query.q,
+        brandName: query.brandName,
+        color: query.color,
+        minPrice: query.minPrice,
+        maxPrice: query.maxPrice,
+        inStockOnly: query.inStockOnly,
+        sortBy: query.sortBy,
+        page,
+        pageSize,
       });
+
+      const items = rows.map((row) => normalizeCard(row, cfg.segment));
+      this.prewarmSlotOneImages(items.map((i) => i.categoryId));
 
       return {
         segment: cfg.segment,
-        page: query.page,
-        pageSize: query.pageSize,
+        page,
+        pageSize,
         totalRecords,
-        items: rows.map((row) => normalizeCard(row, cfg.segment)),
+        totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
+        items,
       };
     },
 
-    async search({ q, segment }) {
+    async search({
+      q,
+      segment = 'all',
+      categoryName,
+      minPrice,
+      maxPrice,
+      inStockOnly,
+      sortBy = 'relevance',
+      page = 1,
+      pageSize = 20,
+    }) {
+      const wantPaged = page > 1 || categoryName || minPrice !== undefined || maxPrice !== undefined || inStockOnly !== undefined;
+      const singleTableSeg = ['womens', 'mens', 'girls', 'boys'].includes(segment) ? segment : null;
+      const filtersBase = {
+        categoryName,
+        minPrice,
+        maxPrice,
+        inStockOnly,
+        sortBy,
+        page,
+        pageSize,
+        returnPaged: true,
+      };
+
       const tasks = [];
-      if (segment === 'all' || segment === 'apparel') {
+      if (segment === 'all' || segment === 'apparel' || singleTableSeg) {
+        const fetchSize = segment === 'all' ? Math.min(page * pageSize, 500) : pageSize;
+        const fetchPage = segment === 'all' ? 1 : page;
         tasks.push(
-          repo.searchApparel(q).then((rows) => rows.map((row) => normalizeCard(row)))
+          repo
+            .searchApparel(q, {
+              ...filtersBase,
+              segment: singleTableSeg,
+              page: fetchPage,
+              pageSize: fetchSize,
+            })
+            .then((res) => {
+              const rows = Array.isArray(res) ? res : res?.rows || [];
+              const total = Array.isArray(res) ? rows.length : Number(res?.totalRecords || rows.length);
+              return {
+                totalRecords: total,
+                items: rows.map((row) => normalizeCard(row, row.SegKey)),
+              };
+            })
         );
       }
       if (segment === 'all' || segment === 'electronics') {
+        const fetchSize = segment === 'all' ? Math.min(page * pageSize, 500) : pageSize;
+        const fetchPage = segment === 'all' ? 1 : page;
         tasks.push(
-          repo.searchElectronics(q).then((rows) => rows.map((row) => normalizeCard(row, 'electronics')))
+          repo
+            .searchElectronics(q, {
+              ...filtersBase,
+              page: fetchPage,
+              pageSize: fetchSize,
+            })
+            .then((res) => {
+              const rows = Array.isArray(res) ? res : res?.rows || [];
+              const total = Array.isArray(res) ? rows.length : Number(res?.totalRecords || rows.length);
+              return {
+                totalRecords: total,
+                items: rows.map((row) => normalizeCard(row, 'electronics')),
+              };
+            })
         );
       }
 
       const results = await Promise.all(tasks);
-      const merged = results.flat();
+      let merged = results.flatMap((r) => r.items);
+      const totalRecords =
+        segment === 'all'
+          ? results.reduce((sum, r) => sum + r.totalRecords, 0)
+          : results[0]?.totalRecords ?? merged.length;
+
+      if (segment === 'all') {
+        if (sortBy === 'price_asc') merged.sort((a, b) => a.finalPrice - b.finalPrice);
+        else if (sortBy === 'price_desc') merged.sort((a, b) => b.finalPrice - a.finalPrice);
+        else if (sortBy === 'discount_desc') merged.sort((a, b) => b.discount - a.discount);
+        const start = (page - 1) * pageSize;
+        merged = merged.slice(start, start + pageSize);
+      } else if (!wantPaged && merged.length > pageSize) {
+        merged = merged.slice(0, pageSize);
+      }
+
+      this.prewarmSlotOneImages(merged.map((i) => i.categoryId));
+
       return {
         query: q,
-        count: merged.length,
+        segment,
+        page,
+        pageSize,
+        totalRecords,
+        totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
+        count: totalRecords,
         items: merged,
       };
     },
@@ -420,7 +562,75 @@ function createProductsService({ repo = productsRepository } = {}) {
           if (key.startsWith(prefix)) imageCache.delete(key);
         }
       }
+      publicHomeCache = null;
       publicHomeCachedAt = 0;
+      homeRefreshInFlight = null;
+      lookupCache.clear();
+    },
+
+    invalidateHomeCache() {
+      publicHomeCache = null;
+      publicHomeCachedAt = 0;
+      homeRefreshInFlight = null;
+      lookupCache.clear();
+    },
+
+    setCachedImageValue(cacheKey, raw) {
+      const buffer = stripDataUriToBuffer(raw);
+      if (!buffer || !buffer.length) return null;
+      const [idPart, slotPart] = cacheKey.split('_');
+      const value = {
+        buffer,
+        mimeType: detectImageMime(buffer),
+        etag: `W/"${idPart}-${slotPart}-${buffer.length}"`,
+      };
+      if (imageCache.size >= IMAGE_CACHE_MAX) {
+        const oldestKey = imageCache.keys().next().value;
+        if (oldestKey) imageCache.delete(oldestKey);
+      }
+      imageCache.set(cacheKey, { value, cachedAt: Date.now() });
+      return value;
+    },
+
+    prewarmSlotOneImages(categoryIds = []) {
+      if (typeof repo.getSlotOneImagesBatch !== 'function') return;
+      const now = Date.now();
+      const missingIds = [];
+      for (const rawId of categoryIds || []) {
+        const cleanId = String(rawId || '').trim();
+        if (!cleanId) continue;
+        const cacheKey = `${cleanId.toUpperCase()}_1`;
+        const cached = imageCache.get(cacheKey);
+        if (cached && now - cached.cachedAt < IMAGE_CACHE_TTL_MS) continue;
+        if (inFlightImages.has(cacheKey)) continue;
+        missingIds.push(cleanId);
+      }
+      const uniqueMissing = Array.from(new Set(missingIds));
+      if (!uniqueMissing.length) return;
+
+      const batchPromise = repo
+        .getSlotOneImagesBatch(uniqueMissing)
+        .then((imgMap) => {
+          const out = new Map();
+          for (const id of uniqueMissing) {
+            const cacheKey = `${id.toUpperCase()}_1`;
+            const raw = imgMap?.get(id.toUpperCase());
+            const val = raw ? this.setCachedImageValue(cacheKey, raw) : null;
+            out.set(cacheKey, val);
+          }
+          return out;
+        })
+        .catch(() => new Map());
+
+      for (const id of uniqueMissing) {
+        const cacheKey = `${id.toUpperCase()}_1`;
+        const p = batchPromise
+          .then((map) => map.get(cacheKey) || null)
+          .finally(() => {
+            inFlightImages.delete(cacheKey);
+          });
+        inFlightImages.set(cacheKey, p);
+      }
     },
 
     async getProductImageBinary(categoryId, slot) {
@@ -437,27 +647,33 @@ function createProductsService({ repo = productsRepository } = {}) {
         return cached.value;
       }
 
-      const raw = await repo.getProductImageBinaryBySlot(cfg, categoryId, slot);
-      const buffer = stripDataUriToBuffer(raw);
-
-      if (!buffer || !buffer.length) {
-        throw new AppError(`Image slot ${slot} not found for ${categoryId}.`, 404, 'IMAGE_NOT_FOUND');
+      const pending = inFlightImages.get(cacheKey);
+      if (pending) {
+        const resolved = await pending;
+        if (resolved) return resolved;
       }
 
-      const value = {
-        buffer,
-        mimeType: detectImageMime(buffer),
-        etag: `W/"${categoryId}-${slot}-${buffer.length}"`,
-      };
-      if (imageCache.size >= IMAGE_CACHE_MAX) {
-        const oldestKey = imageCache.keys().next().value;
-        if (oldestKey) imageCache.delete(oldestKey);
-      }
-      imageCache.set(cacheKey, { value, cachedAt: Date.now() });
-      return value;
+      const fetchPromise = (async () => {
+        const raw = await repo.getProductImageBinaryBySlot(cfg, categoryId, slot);
+        const value = this.setCachedImageValue(cacheKey, raw);
+        if (!value) {
+          throw new AppError(`Image slot ${slot} not found for ${categoryId}.`, 404, 'IMAGE_NOT_FOUND');
+        }
+        return value;
+      })().finally(() => {
+        inFlightImages.delete(cacheKey);
+      });
+
+      inFlightImages.set(cacheKey, fetchPromise);
+      return fetchPromise;
     },
 
     async getLookups(type) {
+      const cacheKey = `lookup:${type}`;
+      const cached = lookupCache.get(cacheKey);
+      if (cached && Date.now() - cached.cachedAt < LOOKUP_CACHE_TTL_MS) {
+        return cached.data;
+      }
       const items = await repo.getLookupItems(type);
       if (!items) {
         throw new AppError(
@@ -466,7 +682,21 @@ function createProductsService({ repo = productsRepository } = {}) {
           'INVALID_LOOKUP_TYPE'
         );
       }
-      return { type, items };
+      const data = { type, items };
+      lookupCache.set(cacheKey, { data, cachedAt: Date.now() });
+      return data;
+    },
+
+    async getElectronicsFieldLookups() {
+      const cacheKey = 'lookup:electronics-fields';
+      const cached = lookupCache.get(cacheKey);
+      if (cached && Date.now() - cached.cachedAt < LOOKUP_CACHE_TTL_MS) {
+        return cached.data;
+      }
+      const fields = await repo.getElectronicsFieldLookups();
+      const data = { fields };
+      lookupCache.set(cacheKey, { data, cachedAt: Date.now() });
+      return data;
     },
 
     async getReviews(categoryId, page = 1, pageSize = 10) {

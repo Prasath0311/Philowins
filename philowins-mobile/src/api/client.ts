@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { connection } from './connection';
 import { Platform } from 'react-native';
 import { getStorageItem } from '../utils/storage';
 
@@ -116,12 +117,18 @@ apiClient.interceptors.request.use(async (config) => {
 
 apiClient.interceptors.response.use(
   (response) => {
+    connection.reportReachable();
     if (response?.data && typeof response.data === 'object') {
       response.data = normalizeResponseMediaUrls(response.data);
     }
     return response;
   },
   (error) => {
+    if (!error?.response) {
+      connection.reportUnreachable();
+    } else {
+      connection.reportReachable();
+    }
     if (error?.response?.status === 401 && onUnauthorizedCallback) {
       onUnauthorizedCallback();
     }

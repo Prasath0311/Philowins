@@ -110,17 +110,94 @@ async function decrementApparelStockAfterPayment(categoryId, size, qty) {
     .execute('dbo.SP_UpdateStockAfterPayment');
 }
 
-async function getCustomerPaidOrdersPaged(mobileNo, pageIndex, pageSize) {
+async function getCustomerPaidOrdersPaged(mobileNo, pageIndex, pageSize, filters = {}) {
   const pool = await ensureConnected('cart');
+  const status = String(filters.status || 'paid').toLowerCase();
+  const dateStr = filters.date ? String(filters.date).trim().slice(0, 10) : null;
+  const trimmedSearch = String(filters.search || '').trim();
+  const searchPattern = trimmedSearch ? `%${trimmedSearch}%` : null;
+  const offset = (pageIndex - 1) * pageSize;
+
   const res = await pool
     .request()
     .input('CustomerPhone', sql.NVarChar(50), mobileNo.slice(0, 50))
-    .input('PageIndex', sql.Int, pageIndex)
+    .input('StatusFilter', sql.VarChar(20), status)
+    .input('TargetDateStr', sql.VarChar(10), dateStr)
+    .input('SearchPattern', sql.NVarChar(150), searchPattern)
+    .input('Offset', sql.Int, offset)
     .input('PageSize', sql.Int, pageSize)
-    .execute('dbo.SP_GetUserPaidOrdersHistory_Paged');
-  const rows = res.recordsets?.[0] || [];
-  const totalRow = res.recordsets?.[1]?.[0] || {};
-  const totalRecords = Number(Object.values(totalRow)[0] || 0);
+    .query(
+      `;WITH FilteredOrders AS (
+         SELECT O.Id, O.CreatedOn, O.OrderId, O.ProductTitle, O.ProductId, O.ProductSize, O.ProductColor,
+                O.ProductQuantity, O.ProductedIDGrouping, O.ProductTotalQuantity, O.CustomerName,
+                O.CustomerEmail, O.CustomerPhone, O.Amount, O.PaymentMode, O.PaymentStatus, O.Message,
+                O.TotalDeliveryCharges, O.TotalAmount, O.ProductOwnerEmailId,
+                O.PackingStatus, O.PackingDate, O.OrderVerification, O.OrderSendDate,
+                ISNULL(O.DeliveryCustomerName, A.Name) AS DeliveryCustomerName,
+                ISNULL(O.DeliveryCustomerHouseNo, A.HouseNo) AS DeliveryCustomerHouseNo,
+                ISNULL(O.DeliveryCustomerCity, A.City) AS DeliveryCustomerCity,
+                ISNULL(O.DeliveryCustomerDistrictname, A.District) AS DeliveryCustomerDistrictname,
+                ISNULL(O.DeliveryCustomerdeliveryState, A.State) AS DeliveryCustomerdeliveryState,
+                ISNULL(O.DeliveryCustomerdeliveryCountry, A.Country) AS DeliveryCustomerdeliveryCountry,
+                ISNULL(O.DeliveryCustomerpincode, A.Pincode) AS DeliveryCustomerpincode
+         FROM dbo.OrderPaymentsConfirmation O WITH (NOLOCK)
+         LEFT JOIN dbo.CustomersDeliveryAddress A WITH (NOLOCK)
+           ON A.MobileNo = O.CustomerPhone
+          AND A.DefaultAddress = 'YES'
+         WHERE O.CustomerPhone = @CustomerPhone
+           AND (
+             @StatusFilter = 'all' OR
+             (@StatusFilter = 'paid' AND O.PaymentStatus = 'PAID') OR
+             (@StatusFilter = 'pending' AND O.PaymentStatus = 'Pending') OR
+             (@StatusFilter = 'packed' AND O.PaymentStatus = 'PAID' AND O.PackingStatus = 'Packed') OR
+             (@StatusFilter = 'not_packed' AND O.PaymentStatus = 'PAID' AND ISNULL(O.PackingStatus, '') <> 'Packed')
+           )
+           AND (@TargetDateStr IS NULL OR CAST(O.CreatedOn AS DATE) = CONVERT(DATE, @TargetDateStr, 23))
+           AND (@SearchPattern IS NULL OR (
+             O.OrderId LIKE @SearchPattern OR
+             O.ProductTitle LIKE @SearchPattern OR
+             O.ProductId LIKE @SearchPattern OR
+             ISNULL(O.PaymentMode, '') LIKE @SearchPattern OR
+             ISNULL(O.PackingStatus, '') LIKE @SearchPattern
+           ))
+       )
+       SELECT *, COUNT_BIG(1) OVER() AS TotalRecords
+       FROM FilteredOrders
+       ORDER BY CreatedOn DESC, Id DESC
+       OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;`
+    );
+
+  const rows = res.recordset || [];
+  let totalRecords = Number(rows[0]?.TotalRecords || 0);
+  if (rows.length === 0 && offset > 0) {
+    const cntRes = await pool
+      .request()
+      .input('CustomerPhone', sql.NVarChar(50), mobileNo.slice(0, 50))
+      .input('StatusFilter', sql.VarChar(20), status)
+      .input('TargetDateStr', sql.VarChar(10), dateStr)
+      .input('SearchPattern', sql.NVarChar(150), searchPattern)
+      .query(
+        `SELECT COUNT_BIG(1) AS TotalRecords
+         FROM dbo.OrderPaymentsConfirmation O WITH (NOLOCK)
+         WHERE O.CustomerPhone = @CustomerPhone
+           AND (
+             @StatusFilter = 'all' OR
+             (@StatusFilter = 'paid' AND O.PaymentStatus = 'PAID') OR
+             (@StatusFilter = 'pending' AND O.PaymentStatus = 'Pending') OR
+             (@StatusFilter = 'packed' AND O.PaymentStatus = 'PAID' AND O.PackingStatus = 'Packed') OR
+             (@StatusFilter = 'not_packed' AND O.PaymentStatus = 'PAID' AND ISNULL(O.PackingStatus, '') <> 'Packed')
+           )
+           AND (@TargetDateStr IS NULL OR CAST(O.CreatedOn AS DATE) = CONVERT(DATE, @TargetDateStr, 23))
+           AND (@SearchPattern IS NULL OR (
+             O.OrderId LIKE @SearchPattern OR
+             O.ProductTitle LIKE @SearchPattern OR
+             O.ProductId LIKE @SearchPattern OR
+             ISNULL(O.PaymentMode, '') LIKE @SearchPattern OR
+             ISNULL(O.PackingStatus, '') LIKE @SearchPattern
+           ));`
+      );
+    totalRecords = Number(cntRes.recordset?.[0]?.TotalRecords || 0);
+  }
   return { rows, totalRecords };
 }
 

@@ -1,9 +1,11 @@
+const bcrypt = require('bcrypt');
+const env = require('../config/env');
 const { AppError } = require('../utils/errors');
 const { signAuthToken, timingSafeTextEqual } = require('../utils/jwt');
 const otpService = require('./otp.service');
 const authRepository = require('../repositories/auth.repository');
 
-function createAuthService({ repo = authRepository, otp = otpService } = {}) {
+function createAuthService({ repo = authRepository, otp = otpService, adminConfig } = {}) {
   return {
     async registerCustomer({ email, mobile, password }) {
       const { emailExists, mobileExists } = await repo.checkCustomerExists(email, mobile);
@@ -180,6 +182,44 @@ function createAuthService({ repo = authRepository, otp = otpService } = {}) {
         email: profile.email,
         mobile: profile.mobile,
         userName: profile.userName,
+      };
+      const token = signAuthToken(user);
+      return { token, user };
+    },
+
+    async loginAdmin({ email, password }) {
+      const cfg = adminConfig || env.admin;
+      const expectedEmail = String(cfg?.email || '').trim().toLowerCase();
+      const expectedPassword = String(cfg?.password || '');
+      const expectedHash = String(cfg?.passwordHash || '').trim();
+
+      if (!expectedEmail || (!expectedPassword && !expectedHash)) {
+        throw new AppError(
+          'Admin login is not configured on this server. Set ADMIN_EMAIL and ADMIN_PASSWORD (or ADMIN_PASSWORD_HASH) in .env.',
+          503,
+          'ADMIN_NOT_CONFIGURED'
+        );
+      }
+
+      const normalizedEmail = String(email || '').trim().toLowerCase();
+      const emailMatches = timingSafeTextEqual(normalizedEmail, expectedEmail);
+
+      let passwordMatches = false;
+      if (expectedHash) {
+        passwordMatches = await bcrypt.compare(String(password || ''), expectedHash);
+      } else {
+        passwordMatches = timingSafeTextEqual(String(password || ''), expectedPassword);
+      }
+
+      if (!emailMatches || !passwordMatches) {
+        throw new AppError('Invalid admin email or password.', 401, 'INVALID_CREDENTIALS');
+      }
+
+      const user = {
+        role: 'admin',
+        email: expectedEmail,
+        mobile: '',
+        userName: 'Philowins Admin',
       };
       const token = signAuthToken(user);
       return { token, user };

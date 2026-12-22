@@ -24,7 +24,12 @@ const ordersController = {
       const data = await ordersService.listPaidOrders(
         req.user.mobile,
         req.query.pageIndex,
-        req.query.pageSize
+        req.query.pageSize,
+        {
+          status: req.query.status,
+          date: req.query.date,
+          search: req.query.search ?? req.query.q,
+        }
       );
       res.status(200).json({ success: true, data });
     } catch (err) {

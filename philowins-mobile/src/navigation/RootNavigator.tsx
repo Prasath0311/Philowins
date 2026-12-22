@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { COLORS } from '../theme/tokens';
+import { AnimatedTabBar } from '../ui';
 import type { CatalogSegment } from '../types/api.types';
 
 import { AuthScreen } from '../screens/auth/AuthScreen';
@@ -45,6 +46,7 @@ const BuyerTabsNavigator: React.FC = () => {
 
   return (
     <BuyerTab.Navigator
+      tabBar={(props) => <AnimatedTabBar {...props} />}
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarActiveTintColor: COLORS.charcoalDark,

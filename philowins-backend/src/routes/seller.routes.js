@@ -8,7 +8,12 @@ const {
   sellerDashboardQuerySchema,
   sellerProductsQuerySchema,
   sellerOrdersQuerySchema,
+  orderPackingParamsSchema,
+  updateOrderPackingSchema,
   createSellerProductSchema,
+  productIdParamsSchema,
+  updateSellerProductSchema,
+  updateSellerProductStatusSchema,
   uploadImageParamsSchema,
 } = require('../validators/seller.validator');
 
@@ -28,7 +33,9 @@ const router = express.Router();
 router.use(authenticate, authorizeRoles('seller'));
 
 router.get('/dashboard', validate(sellerDashboardQuerySchema, 'query'), sellerController.getDashboard);
+router.get('/profile', sellerController.getProfile);
 router.get('/products', validate(sellerProductsQuerySchema, 'query'), sellerController.listProducts);
+router.get('/products/:categoryId', validate(productIdParamsSchema, 'params'), sellerController.getProductDetail);
 router.post('/products', validate(createSellerProductSchema), sellerController.createProduct);
 router.put(
   '/products/:categoryId/images/:slot',
@@ -36,10 +43,42 @@ router.put(
   upload.single('image'),
   sellerController.uploadImage
 );
-router.put('/products/:categoryId', sellerController.unsupportedProductMutation);
-router.delete('/products/:categoryId', sellerController.unsupportedProductMutation);
+router.delete(
+  '/products/:categoryId/images/:slot',
+  validate(uploadImageParamsSchema, 'params'),
+  sellerController.removeImage
+);
+router.put(
+  '/products/:categoryId',
+  validate(productIdParamsSchema, 'params'),
+  validate(updateSellerProductSchema),
+  sellerController.updateProduct
+);
+router.patch(
+  '/products/:categoryId',
+  validate(productIdParamsSchema, 'params'),
+  validate(updateSellerProductSchema),
+  sellerController.updateProduct
+);
+router.patch(
+  '/products/:categoryId/status',
+  validate(productIdParamsSchema, 'params'),
+  validate(updateSellerProductStatusSchema),
+  sellerController.toggleProductStatus
+);
+router.delete(
+  '/products/:categoryId',
+  validate(productIdParamsSchema, 'params'),
+  sellerController.deleteProduct
+);
 
 router.get('/orders', validate(sellerOrdersQuerySchema, 'query'), sellerController.listOrders);
+router.patch(
+  '/orders/:orderId/packing',
+  validate(orderPackingParamsSchema, 'params'),
+  validate(updateOrderPackingSchema),
+  sellerController.updateOrderPacking
+);
 router.patch('/orders/:orderId/fulfillment', sellerController.unsupportedFulfillmentMutation);
 
 module.exports = router;

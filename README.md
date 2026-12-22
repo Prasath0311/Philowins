@@ -4,10 +4,11 @@ Multi-vendor eCommerce platform integrating React Native (Expo + TypeScript) and
 
 ## Repository Structure
 
-- `docs/` — Read-only SQL Server audit, stored procedure inventory, cross-database map, business module mapping, API specification, backend & mobile architectures, and missing-information register.
+- `docs/` — Read-only SQL Server audit, stored procedure inventory, cross-database map, business module mapping, API specification, backend & mobile architectures, missing-information register, and database requirements workbook.
 - `philowins-backend/` — Modular Node.js + Express REST API integrating the 4 existing SQL Server databases (`__________01Philowins`, `__________02PhilowinsCart`, `__________03PhilowinsLogger`, `__________04PhilowinsElectronics`).
 - `philowins-mobile/` — React Native (Expo + TypeScript) Customer application supporting Buyer login, Philowins charcoal/gold storefront, product detail, cart, address prompt, checkout, and order tracking.
 - `philowins-seller-mobile/` — Dedicated React Native (Expo + TypeScript) Seller application sharing the same `philowins-backend` REST API for seller authentication, dashboard KPIs, catalog/image uploads, and incoming order monitoring.
+- `philowins-admin-web/` — React + Vite + TypeScript Admin Central web console sharing `philowins-backend` for marketplace monitoring, seller/product/order/customer views, rules, and reports.
 
 ## Strict Database Protection Notice
 

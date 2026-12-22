@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   ActivityIndicator,
@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { customerApi } from '../../api/endpoints';
+import { ErrorView } from '../../components/common/StateViews';
 import { useAuth } from '../../context/AuthContext';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import type { DeliveryAddress } from '../../types/api.types';
@@ -23,9 +24,11 @@ export const AddressBookScreen: React.FC<{
   const { user } = useAuth();
   const [addresses, setAddresses] = useState<DeliveryAddress[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [busyAddressId, setBusyAddressId] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const actionLock = useRef(false);
 
   const [name, setName] = useState('');
   const [houseNo, setHouseNo] = useState('');
@@ -42,11 +45,13 @@ export const AddressBookScreen: React.FC<{
   const loadAddresses = useCallback(async () => {
     if (!user || user.role !== 'customer') return;
     setLoading(true);
+    setLoadError(null);
     try {
       const list = await customerApi.listAddresses();
       setAddresses(list);
     } catch (err) {
-      showAlert('Load Failed', (err as Error).message);
+      const msg = (err as Error).message || 'Could not load saved addresses.';
+      setLoadError(msg);
     } finally {
       setLoading(false);
     }
@@ -94,7 +99,8 @@ export const AddressBookScreen: React.FC<{
   };
 
   const handleSetDefault = async (addressId: number) => {
-    if (saving || busyAddressId !== null) return;
+    if (actionLock.current || saving || busyAddressId !== null) return;
+    actionLock.current = true;
     setBusyAddressId(addressId);
     try {
       const updated = await customerApi.setDefaultAddress(addressId);
@@ -103,12 +109,14 @@ export const AddressBookScreen: React.FC<{
     } catch (err) {
       showAlert('Update Failed', (err as Error).message);
     } finally {
+      actionLock.current = false;
       setBusyAddressId(null);
     }
   };
 
   const handleDelete = async (addressId: number) => {
-    if (saving || busyAddressId !== null) return;
+    if (actionLock.current || saving || busyAddressId !== null) return;
+    actionLock.current = true;
     setBusyAddressId(addressId);
     try {
       const updated = await customerApi.deleteAddress(addressId);
@@ -117,6 +125,7 @@ export const AddressBookScreen: React.FC<{
     } catch (err) {
       showAlert('Delete Failed', (err as Error).message);
     } finally {
+      actionLock.current = false;
       setBusyAddressId(null);
     }
   };
@@ -133,7 +142,7 @@ export const AddressBookScreen: React.FC<{
   };
 
   const handleAdd = async () => {
-    if (saving || busyAddressId !== null) return;
+    if (actionLock.current || saving || busyAddressId !== null) return;
     setFormError(null);
     const { cleanPhone, cleanPincode, error: clientErr } = validateClientSide();
     if (clientErr) {
@@ -142,6 +151,7 @@ export const AddressBookScreen: React.FC<{
       return;
     }
 
+    actionLock.current = true;
     setSaving(true);
     try {
       const updated = await customerApi.addAddress({
@@ -186,6 +196,7 @@ export const AddressBookScreen: React.FC<{
       setFormError(typedErr.message);
       showAlert(title, typedErr.message);
     } finally {
+      actionLock.current = false;
       setSaving(false);
     }
   };
@@ -214,6 +225,13 @@ export const AddressBookScreen: React.FC<{
 
         {loading ? (
           <ActivityIndicator color={COLORS.charcoalDark} style={{ marginVertical: 16 }} />
+        ) : loadError && addresses.length === 0 ? (
+          <ErrorView
+            title="Could not load addresses"
+            message={loadError}
+            onRetry={() => void loadAddresses()}
+            retryLabel="Try again"
+          />
         ) : addresses.length === 0 ? (
           <Text style={styles.muted}>No saved delivery address yet. Add one below.</Text>
         ) : (
@@ -382,21 +400,27 @@ const styles = StyleSheet.create({
     borderTopColor: COLORS.border,
   },
   defaultActionBtn: {
+    minHeight: 44,
     backgroundColor: '#EFF6FF',
     borderWidth: 1,
     borderColor: '#BFDBFE',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: RADIUS.sm,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   defaultActionText: { fontSize: 12, fontWeight: '700', color: '#1D4ED8' },
   deleteActionBtn: {
+    minHeight: 44,
     backgroundColor: '#FEF2F2',
     borderWidth: 1,
     borderColor: '#FECACA',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: RADIUS.sm,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   deleteActionText: { fontSize: 12, fontWeight: '700', color: COLORS.dangerRed },
   input: {

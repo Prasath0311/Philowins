@@ -74,6 +74,15 @@ function createAuthController(service = authService) {
       }
     },
 
+    loginAdmin: async (req, res, next) => {
+      try {
+        const data = await service.loginAdmin(req.body);
+        res.status(200).json({ success: true, data });
+      } catch (err) {
+        next(err);
+      }
+    },
+
     requestSellerOtp: async (req, res, next) => {
       try {
         const data = await service.requestSellerOtp(req.body);

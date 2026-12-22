@@ -1,17 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
+  AppState,
   FlatList,
   Platform,
   RefreshControl,
   StyleSheet,
-  Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { apiClient } from '../../api/client';
 import { productsApi } from '../../api/endpoints';
 import { MobileHeader } from '../../components/common/MobileHeader';
+import { ProductGridSkeleton } from '../../components/common/ProductGridSkeleton';
+import { ErrorView } from '../../components/common/StateViews';
 import {
   BalancedElectronicsSection,
   BrowseActivityStrip,
@@ -58,26 +59,88 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lastLoadedAtRef = useRef(0);
+  const inFlightRef = useRef(false);
 
-  const loadData = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
+  const loadData = useCallback(async (isRefresh = false, silent = false) => {
+    if (inFlightRef.current && silent) return;
+    inFlightRef.current = true;
+    if (!silent) {
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
+    }
 
     try {
       const feed = await productsApi.getHome();
       setHomeData(feed);
+      lastLoadedAtRef.current = Date.now();
     } catch (err) {
-      setError((err as Error).message);
+      if (!silent) {
+        setError((err as Error).message);
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      inFlightRef.current = false;
+      if (!silent) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
-  useEffect(() => {
-    void loadData(false);
+  const triggerSilentRefresh = useCallback(() => {
+    if (Date.now() - lastLoadedAtRef.current < 4000) return;
+    void loadData(false, true);
   }, [loadData]);
+
+  useEffect(() => {
+    void loadData(false, false);
+  }, [loadData]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (lastLoadedAtRef.current > 0) {
+        triggerSilentRefresh();
+      }
+    }, [triggerSilentRefresh])
+  );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && lastLoadedAtRef.current > 0) {
+        triggerSilentRefresh();
+      }
+    });
+
+    let cleanupWeb: (() => void) | undefined;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const onFocus = () => {
+        if (lastLoadedAtRef.current > 0) {
+          triggerSilentRefresh();
+        }
+      };
+      const onVisibilityChange = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible' && lastLoadedAtRef.current > 0) {
+          triggerSilentRefresh();
+        }
+      };
+      window.addEventListener('focus', onFocus);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibilityChange);
+      }
+      cleanupWeb = () => {
+        window.removeEventListener('focus', onFocus);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+        }
+      };
+    }
+
+    return () => {
+      sub.remove();
+      cleanupWeb?.();
+    };
+  }, [triggerSilentRefresh]);
 
   // Load browse history lazily without delaying first home paint
   useEffect(() => {
@@ -229,17 +292,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       />
 
       {loading && !homeData ? (
-        <View style={styles.centered}>
-          <ActivityIndicator size="large" color={COLORS.charcoalDark} />
-          <Text style={styles.statusText}>Loading Philowins storefront...</Text>
-        </View>
+        <ProductGridSkeleton count={6} label="Loading Philowins storefront..." />
       ) : error && !homeData ? (
-        <View style={styles.centered}>
-          <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity onPress={() => void loadData(false)} style={styles.retryBtn}>
-            <Text style={styles.retryText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
+        <ErrorView
+          message={error}
+          onRetry={() => void loadData(false)}
+          retryLabel="Retry"
+        />
       ) : homeData ? (
         <FlatList
           data={lazySections}

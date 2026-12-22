@@ -5,7 +5,7 @@ const env = require('../config/env');
 function signAuthToken(user) {
   return jwt.sign(
     {
-      sub: user.role === 'seller' ? user.email : user.mobile,
+      sub: user.role === 'seller' || user.role === 'admin' ? user.email : user.mobile,
       role: user.role,
       mobile: user.mobile,
       email: user.email,

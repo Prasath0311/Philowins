@@ -66,6 +66,11 @@ const sellerLoginSchema = z.object({
   password: z.string().min(1).max(100),
 });
 
+const adminLoginSchema = z.object({
+  email: z.string().trim().email().max(100),
+  password: z.string().min(1).max(200),
+});
+
 const sellerPasswordResetSchema = z.object({
   mobile: mobile10Schema,
   otp: otpSchema,
@@ -80,5 +85,6 @@ module.exports = {
   customerPasswordResetSchema,
   sellerRegisterSchema,
   sellerLoginSchema,
+  adminLoginSchema,
   sellerPasswordResetSchema,
 };

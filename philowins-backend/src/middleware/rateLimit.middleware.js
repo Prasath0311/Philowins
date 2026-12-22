@@ -2,9 +2,10 @@ const rateLimit = require('express-rate-limit');
 
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 600,
+  max: 1200,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => req.method === 'GET' && /^\/v1\/products\/[^/]+\/images\/\d+$/.test(req.path),
   message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many requests.' } },
 });
 

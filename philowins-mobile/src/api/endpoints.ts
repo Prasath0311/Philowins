@@ -69,7 +69,19 @@ export const productsApi = {
   },
   listSegment: async (
     segment: CatalogSegment,
-    params?: { categoryName?: string; gender?: string; page?: number; pageSize?: number }
+    params?: {
+      categoryName?: string;
+      gender?: string;
+      search?: string;
+      brandName?: string;
+      color?: string;
+      minPrice?: number;
+      maxPrice?: number;
+      inStockOnly?: boolean;
+      sortBy?: 'newest' | 'oldest' | 'price_asc' | 'price_desc' | 'discount_desc' | 'name_asc';
+      page?: number;
+      pageSize?: number;
+    }
   ) => {
     const res = await apiClient.get(`/products/categories/${segment}`, { params });
     return res.data.data as {
@@ -77,12 +89,36 @@ export const productsApi = {
       page: number;
       pageSize: number;
       totalRecords: number;
+      totalPages?: number;
       items: ProductCardItem[];
     };
   },
-  search: async (q: string, segment: 'all' | 'apparel' | 'electronics' = 'all') => {
-    const res = await apiClient.get('/products/search', { params: { q, segment } });
-    return res.data.data as { query: string; count: number; items: ProductCardItem[] };
+  search: async (
+    q: string,
+    segment: 'all' | 'apparel' | 'electronics' | CatalogSegment = 'all',
+    params?: {
+      page?: number;
+      pageSize?: number;
+      categoryName?: string;
+      minPrice?: number;
+      maxPrice?: number;
+      inStockOnly?: boolean;
+      sortBy?: 'relevance' | 'newest' | 'price_asc' | 'price_desc' | 'discount_desc';
+    }
+  ) => {
+    const res = await apiClient.get('/products/search', {
+      params: { q, segment, ...(params || {}) },
+    });
+    return res.data.data as {
+      query: string;
+      segment?: string;
+      page?: number;
+      pageSize?: number;
+      totalRecords?: number;
+      totalPages?: number;
+      count: number;
+      items: ProductCardItem[];
+    };
   },
   getDetail: async (categoryId: string) => {
     const res = await apiClient.get(`/products/${encodeURIComponent(categoryId)}`);
@@ -169,9 +205,28 @@ export const ordersApi = {
     const res = await apiClient.post(`/orders/${encodeURIComponent(orderId)}/payment/confirm`, payload);
     return res.data.data;
   },
-  listPaidOrders: async (pageIndex = 1, pageSize = 20) => {
-    const res = await apiClient.get('/orders', { params: { pageIndex, pageSize } });
-    return res.data.data as { pageIndex: number; pageSize: number; totalRecords: number; items: OrderLineItem[] };
+  listPaidOrders: async (
+    pageIndex = 1,
+    pageSize = 20,
+    filters?: {
+      status?: 'all' | 'paid' | 'pending' | 'packed' | 'not_packed';
+      date?: string;
+      search?: string;
+    }
+  ) => {
+    const params: Record<string, string | number> = { pageIndex, pageSize };
+    if (filters?.status) params.status = filters.status;
+    if (filters?.date) params.date = filters.date;
+    if (filters?.search && filters.search.trim()) params.search = filters.search.trim();
+    const res = await apiClient.get('/orders', { params });
+    return res.data.data as {
+      status?: string;
+      pageIndex: number;
+      pageSize: number;
+      totalRecords: number;
+      totalPages?: number;
+      items: OrderLineItem[];
+    };
   },
   listAllOrders: async () => {
     const res = await apiClient.get('/orders/all');

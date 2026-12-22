@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   ActivityIndicator,
@@ -18,6 +18,7 @@ import { useCart } from '../../context/CartContext';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import type { DeliveryAddress } from '../../types/api.types';
+import { StepProgress } from '../../ui';
 import { showAlert } from '../../utils/alert';
 import { formatInr } from '../../utils/currency';
 
@@ -45,6 +46,7 @@ export const CheckoutScreen: React.FC<{
   const [loadError, setLoadError] = useState<string | null>(null);
   const [paymentMode, setPaymentMode] = useState<PaymentMethod>('cash');
   const [showOrderBreakdown, setShowOrderBreakdown] = useState(false);
+  const submitLock = useRef(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
@@ -89,17 +91,21 @@ export const CheckoutScreen: React.FC<{
   );
 
   const handlePlaceOrder = async (chosenMode?: PaymentMethod) => {
-    const modeToUse = chosenMode ?? paymentMode;
-    if (!isAddressComplete(address)) {
-      const freshAddr = await loadCheckoutProfile();
-      if (!isAddressComplete(freshAddr)) {
-        onManageAddresses();
-        return;
-      }
-    }
-    setSubmitting(true);
+    if (submitLock.current || submitting) return;
+    submitLock.current = true;
+    let createdOrderId: string | null = null;
     try {
+      const modeToUse = chosenMode ?? paymentMode;
+      if (!isAddressComplete(address)) {
+        const freshAddr = await loadCheckoutProfile();
+        if (!isAddressComplete(freshAddr)) {
+          onManageAddresses();
+          return;
+        }
+      }
+      setSubmitting(true);
       const checkoutRes = await ordersApi.checkout(modeToUse);
+      createdOrderId = checkoutRes.orderId;
       await ordersApi.confirmPayment(checkoutRes.orderId, {
         paymentMode: modeToUse,
         message: modeToUse === 'cash' ? 'COD Confirmed' : 'Payment Confirmed',
@@ -108,8 +114,19 @@ export const CheckoutScreen: React.FC<{
       showAlert('Order Placed', `Order ${checkoutRes.orderId} confirmed!`);
       onOrderSuccess(checkoutRes.orderId);
     } catch (err) {
-      showAlert('Checkout Failed', (err as Error).message);
+      if (createdOrderId) {
+        const finalizedOrderId = createdOrderId;
+        await refreshCart().catch(() => undefined);
+        showAlert(
+          'Payment Confirmation Pending',
+          `Order ${finalizedOrderId} was created, but payment confirmation reported an issue: ${(err as Error).message}. Please review My Orders before retrying.`,
+          [{ text: 'View Orders', onPress: () => onOrderSuccess(finalizedOrderId) }]
+        );
+      } else {
+        showAlert('Checkout Failed', (err as Error).message);
+      }
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   };
@@ -337,6 +354,11 @@ export const CheckoutScreen: React.FC<{
   return (
     <View style={styles.root}>
       <ScrollView contentContainerStyle={styles.scroll}>
+        <StepProgress
+          steps={['Cart', 'Address', 'Payment', 'Confirm']}
+          current={addressMissing ? 1 : 2}
+          style={styles.stepper}
+        />
         <View style={[styles.sheetCard, isTablet && styles.sheetCardTablet]}>
           {summarySidebar}
           {paymentOptionsPane}
@@ -353,6 +375,7 @@ export const CheckoutScreen: React.FC<{
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#F3F4F6' },
+  stepper: { marginBottom: 14 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   errorCenter: {
     flex: 1,

@@ -12,17 +12,40 @@ const pools = {
   electronics: electronicsPool,
 };
 
+const connectPromises = {};
 let initialized = false;
+
+for (const [poolName, pool] of Object.entries(pools)) {
+  pool.on('error', (err) => {
+    logger.error({ pool: poolName, err: err?.message }, 'SQL Server pool background error');
+  });
+}
+
+async function connectPool(poolName) {
+  const pool = pools[poolName];
+  if (!pool) {
+    throw new Error(`Unknown database pool "${poolName}"`);
+  }
+  if (pool.connected) return pool;
+  if (!connectPromises[poolName]) {
+    connectPromises[poolName] = pool
+      .connect()
+      .catch((err) => {
+        delete connectPromises[poolName];
+        throw err;
+      })
+      .finally(() => {
+        delete connectPromises[poolName];
+      });
+  }
+  await connectPromises[poolName];
+  return pool;
+}
 
 async function connectAllDatabases() {
   if (initialized) return pools;
 
-  await Promise.all([
-    mainPool.connect(),
-    cartPool.connect(),
-    loggerPool.connect(),
-    electronicsPool.connect(),
-  ]);
+  await Promise.all(Object.keys(pools).map((name) => connectPool(name)));
 
   initialized = true;
   logger.info(
@@ -37,14 +60,7 @@ async function connectAllDatabases() {
 }
 
 async function ensureConnected(poolName) {
-  const pool = pools[poolName];
-  if (!pool) {
-    throw new Error(`Unknown database pool "${poolName}"`);
-  }
-  if (!pool.connected && !pool.connecting) {
-    await pool.connect();
-  }
-  return pool;
+  return connectPool(poolName);
 }
 
 async function checkDatabasesHealth() {
@@ -52,11 +68,9 @@ async function checkDatabasesHealth() {
   const entries = Object.entries(pools);
 
   await Promise.all(
-    entries.map(async ([key, pool]) => {
+    entries.map(async ([key]) => {
       try {
-        if (!pool.connected) {
-          await pool.connect();
-        }
+        const pool = await connectPool(key);
         const res = await pool.request().query('SELECT DB_NAME() AS databaseName, 1 AS ok');
         results[key] = {
           status: 'up',

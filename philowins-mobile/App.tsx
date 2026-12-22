@@ -6,9 +6,10 @@ import { AuthProvider } from './src/context/AuthContext';
 import { CartProvider } from './src/context/CartContext';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { COLORS } from './src/theme/tokens';
+import { ConnectionBanner, SplashOverlay, ToastProvider } from './src/ui';
 
 export default function App() {
-  useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Dosis_600SemiBold,
     Dosis_700Bold,
   });
@@ -20,7 +21,11 @@ export default function App() {
           <StatusBar style="light" />
           <View style={styles.outerFrame}>
             <View style={styles.innerResponsiveFrame}>
-              <RootNavigator />
+              <ToastProvider>
+                <RootNavigator />
+                <ConnectionBanner />
+                <SplashOverlay ready={fontsLoaded || !!fontError} subtitle="Shop smart" />
+              </ToastProvider>
             </View>
           </View>
         </CartProvider>

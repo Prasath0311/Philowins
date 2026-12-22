@@ -88,7 +88,7 @@ export const CartScreen: React.FC<{
     }
   };
 
-  const handleRemove = async (cartId: number) => {
+  const doRemove = async (cartId: number) => {
     setBusyId(cartId);
     try {
       const next = await cartApi.removeItem(cartId);
@@ -98,6 +98,19 @@ export const CartScreen: React.FC<{
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleRemove = (cartId: number, productTitle?: string) => {
+    showAlert(
+      'Remove Item',
+      productTitle
+        ? `Remove "${productTitle}" from your shopping cart?`
+        : 'Remove this item from your shopping cart?',
+      [
+        { text: 'Keep', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: () => void doRemove(cartId) },
+      ]
+    );
   };
 
   const handleProceedClick = async () => {
@@ -237,7 +250,7 @@ export const CartScreen: React.FC<{
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  onPress={() => void handleRemove(item.cartId)}
+                  onPress={() => handleRemove(item.cartId, item.productTitle)}
                   disabled={busyId === item.cartId}
                   style={styles.deleteLinkBtn}
                 >
@@ -321,15 +334,23 @@ const styles = StyleSheet.create({
   price: { fontSize: 16, fontWeight: '900', color: COLORS.textPrimary, marginTop: 6 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 8 },
   qtyAddBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 5,
+    minWidth: 44,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: 6,
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surfaceMuted,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   qtyAddText: { fontSize: 12, fontWeight: '700', color: COLORS.textPrimary },
-  deleteLinkBtn: { paddingVertical: 4 },
+  deleteLinkBtn: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    justifyContent: 'center',
+  },
   deleteLinkText: { fontSize: 12.5, fontWeight: '700', color: COLORS.dealRed },
 
   checkoutPanel: {
@@ -355,10 +376,12 @@ const styles = StyleSheet.create({
   deliverText: { flex: 1, fontSize: 12.5, fontWeight: '600', color: COLORS.textPrimary, lineHeight: 17 },
   changeAddrBtn: {
     alignSelf: 'flex-start',
+    minHeight: 44,
     backgroundColor: '#F97316',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 6,
+    justifyContent: 'center',
   },
   changeAddrText: { color: COLORS.textInverse, fontSize: 12, fontWeight: '800' },
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, ImageResizeMode, ImageStyle, StyleProp, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { resolveMediaUrl } from '../../api/client';
@@ -18,6 +18,10 @@ export const SmartProductImage: React.FC<SmartProductImageProps> = React.memo(({
 }) => {
   const [failed, setFailed] = useState(false);
   const resolved = resolveMediaUrl(uri);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [resolved]);
 
   if (!resolved || failed) {
     return (

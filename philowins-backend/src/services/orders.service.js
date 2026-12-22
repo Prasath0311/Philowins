@@ -13,6 +13,7 @@ function buildOrderImageUrl(categoryId) {
 }
 
 function normalizeOrderRow(row) {
+  const qty = Number.parseInt(row.ProductQuantity || '0', 10) || 0;
   return {
     id: row.Id,
     createdOn: row.CreatedOn,
@@ -21,14 +22,23 @@ function normalizeOrderRow(row) {
     categoryId: row.ProductId,
     size: row.ProductSize,
     color: row.ProductColor,
-    quantity: Number.parseInt(row.ProductQuantity || '0', 10) || 0,
+    quantity: qty,
+    productGrouping: row.ProductedIDGrouping || '',
+    totalQuantity:
+      row.ProductTotalQuantity !== undefined && row.ProductTotalQuantity !== null
+        ? String(row.ProductTotalQuantity)
+        : String(qty),
+    customerName: row.CustomerName || '',
+    customerEmail: row.CustomerEmail || '',
+    customerPhone: row.CustomerPhone || '',
+    ownerEmail: row.ProductOwnerEmailId || '',
     amount: Number(row.Amount || 0),
     paymentMode: row.PaymentMode,
     paymentStatus: row.PaymentStatus,
     message: row.Message,
     totalDeliveryCharges: Number(row.TotalDeliveryCharges || 0),
     totalAmount: Number(row.TotalAmount || 0),
-    packingStatus: row.PackingStatus || 'Pending',
+    packingStatus: row.PackingStatus || '',
     packingDate: row.PackingDate || null,
     orderVerification: row.OrderVerification || null,
     orderSendDate: row.OrderSendDate || null,
@@ -222,17 +232,26 @@ function createOrdersService({
       };
     },
 
-    async listPaidOrders(mobileNo, pageIndex, pageSize) {
+    async listPaidOrders(mobileNo, pageIndex, pageSize, filters = {}) {
       const { rows, totalRecords } = await ordersRepo.getCustomerPaidOrdersPaged(
         mobileNo,
         pageIndex,
-        pageSize
+        pageSize,
+        filters
       );
+      const items = rows.map(normalizeOrderRow);
+      if (ordersRepo === ordersRepository) {
+        prodService.prewarmSlotOneImages?.(items.map((i) => i.categoryId));
+      }
       return {
+        status: filters.status || 'all',
+        date: filters.date || null,
+        search: filters.search || null,
         pageIndex,
         pageSize,
         totalRecords,
-        items: rows.map(normalizeOrderRow),
+        totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
+        items,
       };
     },
 

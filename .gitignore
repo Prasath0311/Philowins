@@ -6,6 +6,12 @@ node_modules/
 .env.*
 !.env.example
 
+# Local runtime state & temporary reference folders
+philowins-backend/data/
+* 2/
+DEVELOPER-HANDOFF.md
+~$*
+
 # Expo & build artifacts
 .expo/
 dist/

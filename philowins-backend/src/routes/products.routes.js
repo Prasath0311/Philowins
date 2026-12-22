@@ -17,6 +17,7 @@ router.get('/home', optionalAuthenticate, productsController.getHome);
 router.get('/search', validate(searchQuerySchema, 'query'), productsController.search);
 router.get('/categories/:segment', validate(segmentPageQuerySchema, 'query'), productsController.listBySegment);
 router.get('/by-type/:segment', validate(segmentPageQuerySchema, 'query'), productsController.listBySegment);
+router.get('/lookups/electronics-fields', productsController.getElectronicsFieldLookups);
 router.get('/lookups/:type', productsController.getLookups);
 
 router.get('/browse-history', authenticate, authorizeRoles('customer'), productsController.getBrowseHistory);

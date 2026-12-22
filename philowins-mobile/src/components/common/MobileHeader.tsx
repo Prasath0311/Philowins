@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PhilowinsBrand } from './PhilowinsBrand';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
+import { BounceOnChange } from '../../ui';
 import type { CatalogSegment, QuickCategory } from '../../types/api.types';
 
 interface MobileHeaderProps {
@@ -117,9 +118,11 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
             accessibilityLabel="Shopping Cart"
           >
             <Ionicons name="cart-outline" size={24} color={COLORS.textInverse} />
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
-            </View>
+            <BounceOnChange triggerKey={cartCount}>
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
+              </View>
+            </BounceOnChange>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -206,14 +209,15 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconBtn: {
-    minWidth: 38,
-    height: 38,
+    minWidth: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
   accountBtn: {
-    height: 38,
+    minHeight: 44,
+    height: 44,
     paddingHorizontal: 6,
     flexDirection: 'row',
     alignItems: 'center',

@@ -83,3 +83,67 @@ test('HTTP validation enforces SQL varchar(13) customer password cap and protect
     .set('Authorization', `Bearer ${customerToken}`);
   assert.equal(forbiddenSeller.status, 403);
 });
+
+test('Admin login authenticates strictly from env config without DB calls and enforces admin role guards', async () => {
+  const bcrypt = require('bcrypt');
+  const hash = await bcrypt.hash('StrongPass#2026', 4);
+
+  const svcPlain = createAuthService({
+    repo: {
+      loginSellerWithSp: async () => {
+        throw new Error('DB should not be called for env-based admin login');
+      },
+    },
+    adminConfig: { email: 'admin@philowins.com', password: 'LocalPassword!1', passwordHash: '' },
+  });
+
+  const okPlain = await svcPlain.loginAdmin({ email: 'Admin@Philowins.com', password: 'LocalPassword!1' });
+  assert.equal(okPlain.user.role, 'admin');
+  assert.equal(okPlain.user.email, 'admin@philowins.com');
+  assert.ok(okPlain.token);
+
+  await assert.rejects(
+    svcPlain.loginAdmin({ email: 'admin@philowins.com', password: 'wrong' }),
+    (err) => err.statusCode === 401 && err.code === 'INVALID_CREDENTIALS'
+  );
+  await assert.rejects(
+    svcPlain.loginAdmin({ email: 'other@philowins.com', password: 'LocalPassword!1' }),
+    (err) => err.statusCode === 401 && err.code === 'INVALID_CREDENTIALS'
+  );
+
+  const svcHash = createAuthService({
+    repo: null,
+    adminConfig: { email: 'admin@philowins.com', password: '', passwordHash: hash },
+  });
+  const okHash = await svcHash.loginAdmin({ email: 'admin@philowins.com', password: 'StrongPass#2026' });
+  assert.equal(okHash.user.role, 'admin');
+
+  const svcUnconfigured = createAuthService({
+    repo: null,
+    adminConfig: { email: '', password: '', passwordHash: '' },
+  });
+  await assert.rejects(
+    svcUnconfigured.loginAdmin({ email: 'admin@philowins.com', password: 'any' }),
+    (err) => err.statusCode === 503 && err.code === 'ADMIN_NOT_CONFIGURED'
+  );
+
+  await request(app).get('/api/v1/admin/system').expect(401);
+  const sellerToken = signAuthToken({ role: 'seller', email: 'seller@example.com', mobile: '9876543210' });
+  await request(app)
+    .get('/api/v1/admin/system')
+    .set('Authorization', `Bearer ${sellerToken}`)
+    .expect(403);
+
+  const adminToken = signAuthToken({ role: 'admin', email: 'admin@philowins.com', mobile: '' });
+  const refundsRes = await request(app)
+    .get('/api/v1/admin/refunds')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .expect(501);
+  assert.equal(refundsRes.body.error.code, 'FEATURE_REQUIRES_DB_SP_APPROVAL');
+
+  const httpLoginBad = await request(app)
+    .post('/api/v1/auth/admin/login')
+    .send({ email: 'admin@philowins.com', password: 'wrong-password' });
+  assert.notEqual(httpLoginBad.status, 404);
+  assert.ok([401, 503].includes(httpLoginBad.status));
+});

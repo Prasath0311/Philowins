@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Philowins Seller",
+    "slug": "philowins-seller-mobile",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.philowins.seller"
+    },
+    "android": {
+      "package": "com.philowins.seller",
+      "adaptiveIcon": {
+        "backgroundColor": "#333333"
+      }
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Philowins Seller App to upload product photos."
+        }
+      ]
+    ]
+  }
+}
