@@ -56,7 +56,7 @@ const env = {
     passwordHash: (process.env.ADMIN_PASSWORD_HASH || '').trim(),
   },
   corsOrigin: process.env.CORS_ORIGIN || '*',
-  publicApiBaseUrl: (process.env.PUBLIC_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, ''),
+  publicApiBaseUrl: (process.env.PUBLIC_API_BASE_URL || 'https://philowins.onrender.com').replace(/\/$/, ''),
   otp: {
     deliveryMode: (process.env.OTP_DELIVERY_MODE || 'console').toLowerCase(),
     webhookUrl: process.env.OTP_WEBHOOK_URL || '',

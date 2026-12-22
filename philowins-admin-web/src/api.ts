@@ -1,5 +1,14 @@
+function normalizeAdminApiUrl(url: string): string {
+  const clean = url.trim().replace(/\/+$/, '');
+  if (!clean) return 'https://philowins.onrender.com/api/v1';
+  if (/\/api\/v1$/i.test(clean)) return clean;
+  return `${clean}/api/v1`;
+}
+
 function resolveAdminApiUrl(): string {
-  const configured = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:5000/api/v1';
+  const configured = normalizeAdminApiUrl(
+    (import.meta.env.VITE_API_URL as string | undefined) || 'https://philowins.onrender.com/api/v1'
+  );
   if (typeof window !== 'undefined' && window.location?.hostname) {
     try {
       const parsed = new URL(configured);

@@ -23,12 +23,20 @@ function getMetroScriptHost(): string | null {
   }
 }
 
+function normalizeApiBaseUrl(url: string): string {
+  const clean = url.trim().replace(/\/+$/, '');
+  if (!clean) return 'https://philowins.onrender.com/api/v1';
+  if (/\/api\/v1$/i.test(clean)) return clean;
+  return `${clean}/api/v1`;
+}
+
 function resolveApiBaseUrl(): string {
-  const configured =
-    process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:5000/api/v1';
+  const configured = normalizeApiBaseUrl(
+    process.env.EXPO_PUBLIC_API_URL || 'https://philowins.onrender.com/api/v1'
+  );
 
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    const webConfigured = process.env.EXPO_PUBLIC_WEB_API_URL || configured;
+    const webConfigured = normalizeApiBaseUrl(process.env.EXPO_PUBLIC_WEB_API_URL || configured);
     const browserHost = window.location?.hostname;
     if (browserHost) {
       try {
@@ -70,7 +78,7 @@ export function getApiOrigin(): string {
   try {
     return new URL(API_BASE_URL).origin;
   } catch {
-    return 'http://localhost:5000';
+    return 'https://philowins.onrender.com';
   }
 }
 
