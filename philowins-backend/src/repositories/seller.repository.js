@@ -1,6 +1,16 @@
 const { ensureConnected, sql } = require('../config/database');
 const { SEGMENT_CONFIG } = require('../utils/categoryPrefix');
 
+function isMissingSpOrSchemaError(err) {
+  return (
+    err?.number === 2812 ||
+    err?.number === 2760 ||
+    err?.number === 208 ||
+    err?.number === 916 ||
+    err?.number === 40515
+  );
+}
+
 async function fetchActiveApparelCounts(mainPool, ownerEmail) {
   try {
     const res = await mainPool
@@ -9,7 +19,7 @@ async function fetchActiveApparelCounts(mainPool, ownerEmail) {
       .execute('dbo.SP_GetActiveProductCountsforSeller');
     return res.recordset?.[0] || {};
   } catch (err) {
-    if (err?.number !== 2812) throw err;
+    if (!isMissingSpOrSchemaError(err)) throw err;
     const emailFull = String(ownerEmail || '').slice(0, 50);
     const email25 = String(ownerEmail || '').slice(0, 25);
     const res = await mainPool
@@ -31,20 +41,16 @@ async function fetchActiveApparelCounts(mainPool, ownerEmail) {
   }
 }
 
-async function getSellerDashboardData(ownerEmail, dateStr) {
-  const [cartPool, mainPool, elecPool] = await Promise.all([
-    ensureConnected('cart'),
-    ensureConnected('main'),
-    ensureConnected('electronics'),
-  ]);
+async function fetchSellerCartDashboardMetrics(cartPool, ownerEmail, dateStr) {
+  const email50 = String(ownerEmail || '').slice(0, 50);
+  const email150 = String(ownerEmail || '').slice(0, 150);
+  const email255 = String(ownerEmail || '').slice(0, 255);
+  const email25 = String(ownerEmail || '').slice(0, 25);
+  const targetDateStr = String(dateStr || '').trim().slice(0, 10) || new Date().toISOString().slice(0, 10);
+  const dateObj = new Date(`${targetDateStr}T00:00:00.000Z`);
 
-  const email50 = ownerEmail.slice(0, 50);
-  const email150 = ownerEmail.slice(0, 150);
-  const email255 = ownerEmail.slice(0, 255);
-  const dateObj = new Date(`${dateStr}T00:00:00.000Z`);
-
-  const [cartRes, rawProductCounts, elecSellerRes] = await Promise.all([
-    cartPool
+  try {
+    const cartRes = await cartPool
       .request()
       .input('Email50', sql.NVarChar(50), email50)
       .input('Email150', sql.NVarChar(150), email150)
@@ -60,29 +66,164 @@ async function getSellerDashboardData(ownerEmail, dateStr) {
          EXEC dbo.usp_GetTodayOrderProductCount @ProductOwnerEmailId = @Email50, @CreatedOn = @SelectedDate;
          EXEC dbo.usp_GetPendingOrdersNotPackedCount_ByOwner @ProductOwnerEmailId = @Email50;
          EXEC PhilowinsCart.SP_GetOrderStatusSummaryforCreatingChart @ProductOwnerEmailId = @Email50;`
-      ),
-    fetchActiveApparelCounts(mainPool, ownerEmail),
-    elecPool
+      );
+
+    const rs = cartRes.recordsets || [];
+    return {
+      summary: rs[0]?.[0] || {},
+      totalSales: Number(rs[1]?.[0]?.TotalCost || 0),
+      dailySales: Number(rs[2]?.[0]?.TotalCost || 0),
+      paidOrders: Number(rs[3]?.[0]?.PaidCount || 0),
+      pendingOrders: Number(rs[4]?.[0]?.PaidCount || 0),
+      todayPaidOrders: Number(rs[5]?.[0]?.PaidOrderCount || 0),
+      todayProductsSold: Number(rs[6]?.[0]?.TotalProducts || 0),
+      notPackedOrders: Number(rs[7]?.[0]?.NotPackedCount || 0),
+      chart: rs[8] || [],
+    };
+  } catch (err) {
+    if (!isMissingSpOrSchemaError(err)) throw err;
+
+    const fallbackRes = await cartPool
       .request()
-      .input('ProductOwnerEmail', sql.VarChar(50), ownerEmail.slice(0, 25))
+      .input('EmailFull', sql.NVarChar(150), email150)
+      .input('Email25', sql.NVarChar(25), email25)
+      .input('TargetDateStr', sql.VarChar(10), targetDateStr)
+      .query(
+        `;WITH SellerLines AS (
+           SELECT
+             OrderId,
+             CreatedOn,
+             PaymentStatus,
+             PackingStatus,
+             TRY_CONVERT(DECIMAL(18, 2), TotalAmount) AS OrderTotal,
+             ISNULL(TRY_CONVERT(DECIMAL(18, 2), Amount), 0) AS LineAmount,
+             ISNULL(TRY_CONVERT(INT, ProductQuantity), 1) AS Qty
+           FROM dbo.OrderPaymentsConfirmation WITH (NOLOCK)
+           WHERE LOWER(LTRIM(RTRIM(ISNULL(ProductOwnerEmailId, '')))) IN (
+             LOWER(LTRIM(RTRIM(@EmailFull))),
+             LOWER(LTRIM(RTRIM(@Email25)))
+           )
+         ),
+         ByOrder AS (
+           SELECT
+             OrderId,
+             MAX(CreatedOn) AS CreatedOn,
+             MAX(CASE WHEN PaymentStatus = 'PAID' THEN 1 ELSE 0 END) AS IsPaid,
+             COALESCE(NULLIF(MAX(OrderTotal), 0), SUM(LineAmount)) AS EffectiveOrderTotal
+           FROM SellerLines
+           GROUP BY OrderId
+         ),
+         OrderAgg AS (
+           SELECT
+             ISNULL(SUM(CASE WHEN IsPaid = 1 THEN EffectiveOrderTotal ELSE 0 END), 0) AS TotalSales,
+             SUM(CASE WHEN IsPaid = 1 THEN 1 ELSE 0 END) AS TotalOrders,
+             ISNULL(SUM(CASE WHEN IsPaid = 1 AND CreatedOn >= CONVERT(DATETIME2, @TargetDateStr, 23) AND CreatedOn < DATEADD(DAY, 1, CONVERT(DATETIME2, @TargetDateStr, 23)) THEN EffectiveOrderTotal ELSE 0 END), 0) AS DailySales,
+             SUM(CASE WHEN IsPaid = 1 AND CreatedOn >= CONVERT(DATETIME2, @TargetDateStr, 23) AND CreatedOn < DATEADD(DAY, 1, CONVERT(DATETIME2, @TargetDateStr, 23)) THEN 1 ELSE 0 END) AS DailyOrders
+           FROM ByOrder
+         ),
+         LineAgg AS (
+           SELECT
+             SUM(CASE WHEN PaymentStatus = 'PAID' THEN 1 ELSE 0 END) AS PaidCount,
+             SUM(CASE WHEN PaymentStatus = 'Pending' THEN 1 ELSE 0 END) AS PendingCount,
+             ISNULL(SUM(CASE WHEN PaymentStatus = 'PAID' AND CreatedOn >= CONVERT(DATETIME2, @TargetDateStr, 23) AND CreatedOn < DATEADD(DAY, 1, CONVERT(DATETIME2, @TargetDateStr, 23)) THEN Qty ELSE 0 END), 0) AS TodayProductsSold,
+             SUM(CASE WHEN PaymentStatus = 'PAID' AND ISNULL(PackingStatus, '') <> 'Packed' THEN 1 ELSE 0 END) AS NotPackedCount
+           FROM SellerLines
+         )
+         SELECT
+           o.TotalSales,
+           o.TotalOrders,
+           o.DailySales,
+           o.DailyOrders,
+           ISNULL(l.PaidCount, 0) AS PaidCount,
+           ISNULL(l.PendingCount, 0) AS PendingCount,
+           ISNULL(l.TodayProductsSold, 0) AS TodayProductsSold,
+           ISNULL(l.NotPackedCount, 0) AS NotPackedCount
+         FROM OrderAgg o
+         CROSS JOIN LineAgg l;
+
+         SELECT
+           ISNULL(NULLIF(LTRIM(RTRIM(PaymentStatus)), ''), 'Unknown') AS PaymentStatus,
+           COUNT(1) AS Total
+         FROM dbo.OrderPaymentsConfirmation WITH (NOLOCK)
+         WHERE LOWER(LTRIM(RTRIM(ISNULL(ProductOwnerEmailId, '')))) IN (
+           LOWER(LTRIM(RTRIM(@EmailFull))),
+           LOWER(LTRIM(RTRIM(@Email25)))
+         )
+         GROUP BY ISNULL(NULLIF(LTRIM(RTRIM(PaymentStatus)), ''), 'Unknown');`
+      );
+
+    const row = fallbackRes.recordsets?.[0]?.[0] || {};
+    const totalSales = Number(row.TotalSales || 0);
+    const totalOrders = Number(row.TotalOrders || 0);
+    const dailySales = Number(row.DailySales || 0);
+    const dailyOrders = Number(row.DailyOrders || 0);
+
+    return {
+      summary: {
+        TotalSales: totalSales,
+        TotalOrders: totalOrders,
+        DailySales: dailySales,
+        DailyOrders: dailyOrders,
+      },
+      totalSales,
+      dailySales,
+      paidOrders: Number(row.PaidCount || 0),
+      pendingOrders: Number(row.PendingCount || 0),
+      todayPaidOrders: dailyOrders,
+      todayProductsSold: Number(row.TodayProductsSold || 0),
+      notPackedOrders: Number(row.NotPackedCount || 0),
+      chart: fallbackRes.recordsets?.[1] || [],
+    };
+  }
+}
+
+async function fetchElectronicsTotalCount(elecPool, ownerEmail) {
+  const emailFull = String(ownerEmail || '').slice(0, 50);
+  const email25 = String(ownerEmail || '').slice(0, 25);
+  try {
+    const elecSellerRes = await elecPool
+      .request()
+      .input('ProductOwnerEmail', sql.VarChar(50), email25)
       .input('PageIndex', sql.Int, 1)
       .input('PageSize', sql.Int, 1)
-      .execute('dbo.SP_ElectronicsProducts_PagingFast_SellerPoint'),
+      .execute('dbo.SP_ElectronicsProducts_PagingFast_SellerPoint');
+    return Number(elecSellerRes.recordsets?.[1]?.[0]?.TotalCount || 0);
+  } catch (err) {
+    if (!isMissingSpOrSchemaError(err)) throw err;
+    const res = await elecPool
+      .request()
+      .input('OwnerFull', sql.VarChar(50), emailFull)
+      .input('Owner25', sql.VarChar(25), email25)
+      .query(
+        `SELECT COUNT_BIG(1) AS TotalCount
+         FROM dbo.ElectronicsProducts WITH (NOLOCK)
+         WHERE IsActive = 'Yes'
+           AND (
+             LOWER(LTRIM(RTRIM(ISNULL(OwnerEmailID, '')))) = LOWER(LTRIM(RTRIM(@OwnerFull)))
+             OR LOWER(LTRIM(RTRIM(ISNULL(OwnerEmailID, '')))) = LOWER(LTRIM(RTRIM(@Owner25)))
+           );`
+      );
+    return Number(res.recordset?.[0]?.TotalCount || 0);
+  }
+}
+
+async function getSellerDashboardData(ownerEmail, dateStr) {
+  const [cartPool, mainPool, elecPool] = await Promise.all([
+    ensureConnected('cart'),
+    ensureConnected('main'),
+    ensureConnected('electronics'),
   ]);
 
-  const rs = cartRes.recordsets || [];
+  const [cartMetrics, rawProductCounts, electronicsTotalCount] = await Promise.all([
+    fetchSellerCartDashboardMetrics(cartPool, ownerEmail, dateStr),
+    fetchActiveApparelCounts(mainPool, ownerEmail),
+    fetchElectronicsTotalCount(elecPool, ownerEmail),
+  ]);
+
   return {
-    summary: rs[0]?.[0] || {},
-    totalSales: Number(rs[1]?.[0]?.TotalCost || 0),
-    dailySales: Number(rs[2]?.[0]?.TotalCost || 0),
-    paidOrders: Number(rs[3]?.[0]?.PaidCount || 0),
-    pendingOrders: Number(rs[4]?.[0]?.PaidCount || 0),
-    todayPaidOrders: Number(rs[5]?.[0]?.PaidOrderCount || 0),
-    todayProductsSold: Number(rs[6]?.[0]?.TotalProducts || 0),
-    notPackedOrders: Number(rs[7]?.[0]?.NotPackedCount || 0),
-    chart: rs[8] || [],
+    ...cartMetrics,
     rawProductCounts,
-    electronicsTotalCount: Number(elecSellerRes.recordsets?.[1]?.[0]?.TotalCount || 0),
+    electronicsTotalCount,
   };
 }
 
@@ -1622,6 +1763,9 @@ async function updateSellerOrderPacking(ownerEmail, orderId, packingStatus, item
 
 module.exports = {
   getSellerDashboardData,
+  fetchSellerCartDashboardMetrics,
+  fetchElectronicsTotalCount,
+  fetchActiveApparelCounts,
   listSellerProductsPaged,
   listAllMainProductsPaged,
   getSellerProductDetailRaw,

@@ -1287,3 +1287,74 @@ test('Seller product approval lifecycle holds new listings Pending, blocks self-
   assert.equal(del.deleted, true);
   assert.equal(storedApproval, null);
 });
+
+test('Seller dashboard repository falls back cleanly to direct SQL on missing schema/stored procedure errors (2760/2812)', async () => {
+  const {
+    fetchSellerCartDashboardMetrics,
+    fetchElectronicsTotalCount,
+    fetchActiveApparelCounts,
+  } = require('../src/repositories/seller.repository');
+
+  const createMockPool = (errorCode, directRecordsets) => ({
+    request() {
+      const req = {
+        input() {
+          return req;
+        },
+        async execute() {
+          const err = new Error('Missing schema or SP');
+          err.number = errorCode;
+          throw err;
+        },
+        async query(sqlText) {
+          if (/EXEC\s+/i.test(sqlText)) {
+            const err = new Error('Schema PhilowinsCart does not exist');
+            err.number = errorCode;
+            throw err;
+          }
+          return { recordset: directRecordsets[0], recordsets: directRecordsets };
+        },
+      };
+      return req;
+    },
+  });
+
+  const cartMetrics = await fetchSellerCartDashboardMetrics(
+    createMockPool(2760, [
+      [{
+        TotalSales: 4500,
+        TotalOrders: 3,
+        DailySales: 1200,
+        DailyOrders: 1,
+        PaidCount: 4,
+        PendingCount: 2,
+        TodayProductsSold: 2,
+        NotPackedCount: 1,
+      }],
+      [
+        { PaymentStatus: 'PAID', Total: 4 },
+        { PaymentStatus: 'Pending', Total: 2 },
+      ],
+    ]),
+    'vtmgodwin@gmail.com',
+    '2026-12-30'
+  );
+  assert.equal(cartMetrics.totalSales, 4500);
+  assert.equal(cartMetrics.dailyOrders, undefined);
+  assert.equal(cartMetrics.summary.TotalOrders, 3);
+  assert.equal(cartMetrics.summary.DailyOrders, 1);
+  assert.equal(cartMetrics.notPackedOrders, 1);
+  assert.equal(cartMetrics.chart.length, 2);
+
+  const elecCount = await fetchElectronicsTotalCount(
+    createMockPool(2812, [[{ TotalCount: 7 }]]),
+    'vtmgodwin@gmail.com'
+  );
+  assert.equal(elecCount, 7);
+
+  const apparelCounts = await fetchActiveApparelCounts(
+    createMockPool(2760, [[{ WomensCount: 5, MaleKidsCount: 3, FemaleKidsCount: 2, MaleCount: 1 }]]),
+    'vtmgodwin@gmail.com'
+  );
+  assert.equal(apparelCounts.WomensCount, 5);
+});
