@@ -15,6 +15,8 @@ const {
   updateSellerProductSchema,
   updateSellerProductStatusSchema,
   uploadImageParamsSchema,
+  sellerPhotoParamsSchema,
+  businessRegistrationSubmitSchema,
 } = require('../validators/seller.validator');
 
 const upload = multer({
@@ -30,10 +32,29 @@ const upload = multer({
 
 const router = express.Router();
 
+// Public binary image endpoint (by numeric SellerID) so Mobile <Image> & Admin <img> load cleanly
+router.get(
+  '/profile-photo/:sellerId',
+  validate(sellerPhotoParamsSchema, 'params'),
+  sellerController.getProfilePhotoBinary
+);
+
 router.use(authenticate, authorizeRoles('seller'));
 
 router.get('/dashboard', validate(sellerDashboardQuerySchema, 'query'), sellerController.getDashboard);
 router.get('/profile', sellerController.getProfile);
+router.get('/profile/photo', sellerController.getProfilePhotoMeta);
+router.put('/profile/photo', upload.single('image'), sellerController.uploadProfilePhoto);
+router.post('/profile/photo', upload.single('image'), sellerController.uploadProfilePhoto);
+router.delete('/profile/photo', sellerController.removeProfilePhoto);
+router.get('/business-registration', sellerController.getBusinessRegistration);
+router.get('/business-registration/options', sellerController.getBusinessRegistrationOptions);
+router.post(
+  '/business-registration',
+  validate(businessRegistrationSubmitSchema),
+  sellerController.submitBusinessRegistration
+);
+router.post('/session/refresh', sellerController.refreshSession);
 router.get('/products', validate(sellerProductsQuerySchema, 'query'), sellerController.listProducts);
 router.get('/products/:categoryId', validate(productIdParamsSchema, 'params'), sellerController.getProductDetail);
 router.post('/products', validate(createSellerProductSchema), sellerController.createProduct);

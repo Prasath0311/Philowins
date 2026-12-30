@@ -4,8 +4,22 @@ const { AppError } = require('../utils/errors');
 const { signAuthToken, timingSafeTextEqual } = require('../utils/jwt');
 const otpService = require('./otp.service');
 const authRepository = require('../repositories/auth.repository');
+const sellerRepository = require('../repositories/seller.repository');
+const { resolveSellerApprovalState } = require('../utils/sellerBusiness');
+const { buildSellerProfilePhotoPath } = require('../utils/imageMime');
 
-function createAuthService({ repo = authRepository, otp = otpService, adminConfig } = {}) {
+function createAuthService({
+  repo = authRepository,
+  businessRegRepo,
+  otp = otpService,
+  adminConfig,
+} = {}) {
+  const resolvedBusinessRepo =
+    businessRegRepo !== undefined
+      ? businessRegRepo
+      : repo === authRepository
+        ? sellerRepository
+        : null;
   return {
     async registerCustomer({ email, mobile, password }) {
       const { emailExists, mobileExists } = await repo.checkCustomerExists(email, mobile);
@@ -177,14 +191,53 @@ function createAuthService({ repo = authRepository, otp = otpService, adminConfi
         );
       }
 
+      let approvalStatus = 'Approved';
+      let businessRegistration = null;
+      let businessTableSupported = false;
+
+      const [regResult, photoResult] = await Promise.all([
+        resolvedBusinessRepo?.getBusinessRegistrationByEmail
+          ? resolvedBusinessRepo.getBusinessRegistrationByEmail(profile.email)
+          : Promise.resolve(null),
+        resolvedBusinessRepo?.getSellerProfilePhotoMetaByEmail
+          ? resolvedBusinessRepo.getSellerProfilePhotoMetaByEmail(profile.email)
+          : Promise.resolve(null),
+      ]);
+
+      if (regResult) {
+        const state = resolveSellerApprovalState(regResult);
+        approvalStatus = state.approvalStatus;
+        businessRegistration = state.businessRegistration;
+        businessTableSupported = state.tableSupported;
+      }
+
+      const photoRecord =
+        photoResult && typeof photoResult === 'object' && 'record' in photoResult
+          ? photoResult.record
+          : photoResult || null;
+      const hasProfilePhoto = Boolean(photoRecord && Number(photoRecord.ByteSize ?? 1) > 0);
+      const profilePhotoUpdatedAt = photoRecord?.UpdatedOn
+        ? new Date(photoRecord.UpdatedOn).toISOString()
+        : null;
+      const profilePhotoUrl =
+        hasProfilePhoto && profile.id
+          ? buildSellerProfilePhotoPath(profile.id, profilePhotoUpdatedAt)
+          : null;
+
       const user = {
         role: 'seller',
         email: profile.email,
         mobile: profile.mobile,
         userName: profile.userName,
+        approvalStatus,
+        hasBusinessDetails: Boolean(businessRegistration),
+        businessTableSupported,
+        hasProfilePhoto,
+        profilePhotoUrl,
+        profilePhotoUpdatedAt,
       };
       const token = signAuthToken(user);
-      return { token, user };
+      return { token, user, businessRegistration };
     },
 
     async loginAdmin({ email, password }) {

@@ -1,6 +1,13 @@
 const { AppError, NotImplementedFeatureError } = require('../utils/errors');
+const { signAuthToken } = require('../utils/jwt');
+const { resolveSellerApprovalState } = require('../utils/sellerBusiness');
+const { resolveProductApprovalState, canActivateProductForApprovalState } = require('../utils/productApproval');
 const { SEGMENT_CONFIG, resolveSegmentByCategoryId, resolveSegmentByName } = require('../utils/categoryPrefix');
-const { buildProductImagePath } = require('../utils/imageMime');
+const {
+  buildProductImagePath,
+  buildSellerProfilePhotoPath,
+  detectImageMime,
+} = require('../utils/imageMime');
 const productsRepository = require('../repositories/products.repository');
 const sellerRepository = require('../repositories/seller.repository');
 const { productsService } = require('./products.service');
@@ -10,6 +17,40 @@ const ALL_SEGMENTS = ['womens', 'mens', 'girls', 'boys', 'electronics'];
 
 function buildImageUrl(categoryId) {
   return buildProductImagePath(categoryId, 1);
+}
+
+function formatSellerPhotoState(sellerId, photoResult) {
+  const tableSupported =
+    photoResult && typeof photoResult === 'object' && 'tableSupported' in photoResult
+      ? Boolean(photoResult.tableSupported)
+      : true;
+  const record =
+    photoResult && typeof photoResult === 'object' && 'record' in photoResult
+      ? photoResult.record
+      : photoResult || null;
+  const hasProfilePhoto = Boolean(record && Number(record.ByteSize ?? 1) > 0);
+  const profilePhotoUpdatedAt = record?.UpdatedOn
+    ? new Date(record.UpdatedOn).toISOString()
+    : null;
+  const profilePhotoUrl =
+    hasProfilePhoto && sellerId
+      ? buildSellerProfilePhotoPath(sellerId, profilePhotoUpdatedAt)
+      : null;
+  return {
+    photoTableSupported: tableSupported,
+    hasProfilePhoto,
+    profilePhotoUrl,
+    profilePhotoUpdatedAt,
+    profilePhotoFileName: hasProfilePhoto ? record?.FileName || null : null,
+    profilePhotoContentType: hasProfilePhoto ? record?.ContentType || null : null,
+  };
+}
+
+function sanitizeUploadFileName(rawName) {
+  if (!rawName) return null;
+  const base = String(rawName).replace(/\\/g, '/').split('/').pop() || '';
+  const cleaned = base.replace(/[\r\n\t\x00-\x1f]+/g, ' ').trim().slice(0, 255);
+  return cleaned || null;
 }
 
 function toIntOrZero(val) {
@@ -59,7 +100,7 @@ function normalizeSellerProductRow(row, segment) {
         XXXXL: row.XXXXLSize || '',
       };
 
-  const explicitStock = Number.parseInt(String(row.TotalStock ?? ''), 10);
+  const explicitStock = Number.parseInt(String(row.ComputedTotalStock ?? row.TotalStock ?? ''), 10);
   const summedSizeStock = stockBySize
     ? Object.values(stockBySize).reduce((acc, qty) => acc + qty, 0)
     : 0;
@@ -179,8 +220,52 @@ function createSellerService({
     });
     return list;
   };
+
+  const assertSellerApproved = async (ownerEmail) => {
+    if (typeof sellerRepo.getBusinessRegistrationByEmail !== 'function') {
+      return null;
+    }
+    const regResult = await sellerRepo.getBusinessRegistrationByEmail(ownerEmail);
+    const state = resolveSellerApprovalState(regResult);
+    if (!state.tableSupported) {
+      return state;
+    }
+    if (state.approvalStatus === 'Approved') {
+      return state;
+    }
+    if (state.approvalStatus === 'NOT_SUBMITTED') {
+      throw new AppError(
+        'Please complete your section-by-section Business Registration before accessing Seller Hub.',
+        403,
+        'BUSINESS_REGISTRATION_REQUIRED',
+        { approvalStatus: 'NOT_SUBMITTED', rejectionReason: null }
+      );
+    }
+    if (state.approvalStatus === 'Rejected') {
+      throw new AppError(
+        state.rejectionReason
+          ? `Business Registration rejected: ${state.rejectionReason}`
+          : 'Your Business Registration was rejected. Please update your details and re-submit.',
+        403,
+        'SELLER_NOT_APPROVED',
+        { approvalStatus: 'Rejected', rejectionReason: state.rejectionReason }
+      );
+    }
+    throw new AppError(
+      state.approvalStatus === 'Suspended'
+        ? 'Your seller business account is currently suspended. Contact Admin.'
+        : 'Your Business Registration is awaiting Admin approval.',
+      403,
+      'SELLER_NOT_APPROVED',
+      { approvalStatus: state.approvalStatus, rejectionReason: state.rejectionReason }
+    );
+  };
+
   return {
-    async getDashboard(ownerEmail, dateStr) {
+    async getDashboard(ownerEmail, dateStr, opts = {}) {
+      if (!opts.skipApprovalCheck) {
+        await assertSellerApproved(ownerEmail);
+      }
       const targetDate = dateStr || new Date().toISOString().slice(0, 10);
       const raw = await sellerRepo.getSellerDashboardData(ownerEmail, targetDate);
 
@@ -227,6 +312,7 @@ function createSellerService({
       {
         segment = 'all',
         status = 'active',
+        approvalStatus = 'all',
         date,
         search,
         q,
@@ -238,8 +324,13 @@ function createSellerService({
         sortBy = 'newest',
         pageIndex = 1,
         pageSize = 20,
-      }
+      },
+      opts = {}
     ) {
+      if (!opts.skipApprovalCheck) {
+        await assertSellerApproved(ownerEmail);
+      }
+      const normalizedApproval = String(approvalStatus || 'all').trim().toLowerCase();
       const normalizedSegment = String(segment || 'all').trim().toLowerCase();
       const searchText = String(search ?? q ?? '').trim();
       const hasExtraFilters = Boolean(
@@ -254,17 +345,99 @@ function createSellerService({
         ? { categoryName, brandName, stockStatus, minPrice, maxPrice, sortBy }
         : undefined;
 
-      if (normalizedSegment === 'all') {
-        const fetchLimit = Math.min(pageIndex * pageSize, 2000);
+      const approvalOwnerRes =
+        typeof sellerRepo.getProductApprovalsByOwner === 'function'
+          ? await sellerRepo.getProductApprovalsByOwner(ownerEmail)
+          : { tableSupported: false, byCategoryId: new Map() };
+      const approvalTableSupported = Boolean(approvalOwnerRes?.tableSupported);
+      const approvalMap = approvalOwnerRes?.byCategoryId instanceof Map
+        ? approvalOwnerRes.byCategoryId
+        : new Map();
+
+      const approvalSummary = { pending: 0, approved: 0, rejected: 0, suspended: 0 };
+      if (approvalTableSupported) {
+        for (const rec of approvalMap.values()) {
+          const st = resolveProductApprovalState(rec, true).approvalStatus;
+          if (st === 'Pending') approvalSummary.pending += 1;
+          else if (st === 'Approved') approvalSummary.approved += 1;
+          else if (st === 'Rejected') approvalSummary.rejected += 1;
+          else if (st === 'Suspended') approvalSummary.suspended += 1;
+        }
+      }
+
+      const enrichApproval = (item) => {
+        const key = String(item.categoryId || '').trim().toUpperCase();
+        const approvalState = resolveProductApprovalState(approvalMap.get(key) || null, approvalTableSupported);
+        return {
+          ...item,
+          approvalStatus: approvalState.approvalStatus,
+          submissionType: approvalState.submissionType,
+          rejectionReason: approvalState.rejectionReason,
+          submittedDate: approvalState.submittedDate,
+          reviewedBy: approvalState.reviewedBy,
+          reviewedDate: approvalState.reviewedDate,
+          approvalTableSupported: approvalState.approvalTableSupported,
+        };
+      };
+
+      if (normalizedApproval !== 'all' && !approvalTableSupported && normalizedApproval !== 'approved') {
+        return {
+          segment: normalizedSegment || 'all',
+          status,
+          approvalStatus: normalizedApproval,
+          approvalTableSupported: false,
+          approvalSummary,
+          date: date || null,
+          search: searchText || null,
+          sortBy,
+          stockStatus,
+          pageIndex,
+          pageSize,
+          totalRecords: 0,
+          totalPages: 1,
+          segmentCounts: { womens: 0, mens: 0, girls: 0, boys: 0, electronics: 0 },
+          items: [],
+        };
+      }
+
+      const filterByApprovalActive = normalizedApproval !== 'all';
+      const effectiveStatus =
+        filterByApprovalActive && normalizedApproval !== 'approved' ? 'all' : status;
+
+      if (normalizedSegment === 'all' || (filterByApprovalActive && approvalTableSupported)) {
+        const fetchLimit = filterByApprovalActive ? 2000 : Math.min(pageIndex * pageSize, 2000);
         let segmentCounts = {};
         let totalRecords = 0;
         const combined = [];
         const seenKeys = new Set();
 
-        if (typeof sellerRepo.listAllMainProductsPaged === 'function') {
+        if (normalizedSegment !== 'all') {
+          const singleCfg = resolveSegmentByName(normalizedSegment);
+          if (!singleCfg) {
+            throw new AppError(`Invalid seller segment "${segment}".`, 400, 'INVALID_SEGMENT');
+          }
+          const singleRes = await sellerRepo.listSellerProductsPaged(
+            ownerEmail,
+            singleCfg,
+            1,
+            fetchLimit,
+            date,
+            effectiveStatus,
+            searchText,
+            extraFilters
+          );
+          for (const row of singleRes.rows || []) {
+            const normalized = enrichApproval(normalizeSellerProductRow(row, singleCfg.segment));
+            const dedupeKey = `${singleCfg.segment}_${normalized.categoryId}`;
+            if (!seenKeys.has(dedupeKey)) {
+              seenKeys.add(dedupeKey);
+              combined.push(normalized);
+            }
+          }
+        } else if (typeof sellerRepo.listAllMainProductsPaged === 'function') {
           const [mainRes, elecRes] = await Promise.all([
             sellerRepo.listAllMainProductsPaged(ownerEmail, {
-              status,
+              status: effectiveStatus,
               date,
               search: searchText,
               categoryName,
@@ -281,7 +454,7 @@ function createSellerService({
               1,
               fetchLimit,
               date,
-              status,
+              effectiveStatus,
               searchText,
               extraFilters || {}
             ),
@@ -300,7 +473,7 @@ function createSellerService({
 
           for (const row of mainRes.rows || []) {
             const segKey = row.SegKey || 'womens';
-            const normalized = normalizeSellerProductRow(row, segKey);
+            const normalized = enrichApproval(normalizeSellerProductRow(row, segKey));
             const dedupeKey = `${segKey}_${normalized.categoryId}`;
             if (!seenKeys.has(dedupeKey)) {
               seenKeys.add(dedupeKey);
@@ -308,7 +481,7 @@ function createSellerService({
             }
           }
           for (const row of elecRes.rows || []) {
-            const normalized = normalizeSellerProductRow(row, 'electronics');
+            const normalized = enrichApproval(normalizeSellerProductRow(row, 'electronics'));
             const dedupeKey = `electronics_${normalized.categoryId}`;
             if (!seenKeys.has(dedupeKey)) {
               seenKeys.add(dedupeKey);
@@ -325,7 +498,7 @@ function createSellerService({
                 1,
                 fetchLimit,
                 date,
-                status,
+                effectiveStatus,
                 searchText,
                 extraFilters
               );
@@ -337,7 +510,7 @@ function createSellerService({
             segmentCounts[res.segKey] = res.totalRecords;
             totalRecords += res.totalRecords;
             for (const row of res.rows) {
-              const normalized = normalizeSellerProductRow(row, res.segKey);
+              const normalized = enrichApproval(normalizeSellerProductRow(row, res.segKey));
               const dedupeKey = `${res.segKey}_${normalized.categoryId}`;
               if (!seenKeys.has(dedupeKey)) {
                 seenKeys.add(dedupeKey);
@@ -347,16 +520,34 @@ function createSellerService({
           }
         }
 
-        sortCombinedProducts(combined, sortBy);
+        const filteredList = filterByApprovalActive
+          ? combined.filter((it) => String(it.approvalStatus || '').toLowerCase() === normalizedApproval)
+          : combined;
+
+        if (filterByApprovalActive) {
+          const filteredCounts = { womens: 0, mens: 0, girls: 0, boys: 0, electronics: 0 };
+          for (const it of filteredList) {
+            if (it.segment && filteredCounts[it.segment] !== undefined) {
+              filteredCounts[it.segment] += 1;
+            }
+          }
+          segmentCounts = filteredCounts;
+          totalRecords = filteredList.length;
+        }
+
+        sortCombinedProducts(filteredList, sortBy);
 
         const totalPages = Math.max(1, Math.ceil(totalRecords / pageSize));
         const start = (pageIndex - 1) * pageSize;
-        const pageItems = combined.slice(start, start + pageSize);
+        const pageItems = filteredList.slice(start, start + pageSize);
         activeProdService?.prewarmSlotOneImages?.(pageItems.map((i) => i.categoryId));
 
         return {
-          segment: 'all',
-          status,
+          segment: normalizedSegment || 'all',
+          status: effectiveStatus,
+          approvalStatus: normalizedApproval,
+          approvalTableSupported,
+          approvalSummary,
           date: date || null,
           search: searchText || null,
           sortBy,
@@ -389,7 +580,7 @@ function createSellerService({
       const seenSeg = new Set();
       const dedupedItems = [];
       for (const row of rows || []) {
-        const item = normalizeSellerProductRow(row, cfg.segment);
+        const item = enrichApproval(normalizeSellerProductRow(row, cfg.segment));
         if (!seenSeg.has(item.categoryId)) {
           seenSeg.add(item.categoryId);
           dedupedItems.push(item);
@@ -401,6 +592,9 @@ function createSellerService({
       return {
         segment: cfg.segment,
         status,
+        approvalStatus: normalizedApproval,
+        approvalTableSupported,
+        approvalSummary,
         date: date || null,
         search: searchText || null,
         sortBy,
@@ -414,14 +608,20 @@ function createSellerService({
     },
 
     async getProductDetail(ownerEmail, categoryId) {
+      await assertSellerApproved(ownerEmail);
       const cfg = resolveSegmentByCategoryId(categoryId);
       if (!cfg) {
         throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
       }
 
-      const row = sellerRepo.getSellerProductDetailRaw
-        ? await sellerRepo.getSellerProductDetailRaw(cfg, ownerEmail, categoryId)
-        : await prodRepo.getProductDetailRaw(cfg, categoryId);
+      const [row, approvalRes] = await Promise.all([
+        sellerRepo.getSellerProductDetailRaw
+          ? sellerRepo.getSellerProductDetailRaw(cfg, ownerEmail, categoryId)
+          : prodRepo.getProductDetailRaw(cfg, categoryId),
+        typeof sellerRepo.getProductApprovalByCategoryId === 'function'
+          ? sellerRepo.getProductApprovalByCategoryId(categoryId)
+          : Promise.resolve({ tableSupported: false, record: null }),
+      ]);
 
       if (!row) {
         throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
@@ -447,40 +647,116 @@ function createSellerService({
         }
       }
 
+      const approvalState = resolveProductApprovalState(
+        approvalRes?.record || null,
+        Boolean(approvalRes?.tableSupported)
+      );
+
       return {
         ...normalizeSellerProductRow(row, cfg.segment),
+        approvalStatus: approvalState.approvalStatus,
+        submissionType: approvalState.submissionType,
+        rejectionReason: approvalState.rejectionReason,
+        submittedDate: approvalState.submittedDate,
+        reviewedBy: approvalState.reviewedBy,
+        reviewedDate: approvalState.reviewedDate,
+        approvalTableSupported: approvalState.approvalTableSupported,
         imageSlots,
       };
     },
 
     async createProduct(ownerEmail, payload) {
+      await assertSellerApproved(ownerEmail);
       const cfg = resolveSegmentByName(payload.segment);
       if (!cfg) {
         throw new AppError('Invalid product segment.', 400, 'INVALID_SEGMENT');
       }
 
+      const approvalTableSupported =
+        typeof sellerRepo.isProductApprovalTableSupported === 'function'
+          ? await sellerRepo.isProductApprovalTableSupported()
+          : false;
+      const effectivePayload = approvalTableSupported
+        ? { ...payload, isActive: 'No' }
+        : payload;
+
       const categoryId =
         cfg.segment === 'electronics'
-          ? await sellerRepo.createElectronicsProduct(ownerEmail, payload)
-          : await sellerRepo.createApparelProduct(cfg, ownerEmail, payload);
+          ? await sellerRepo.createElectronicsProduct(ownerEmail, effectivePayload)
+          : await sellerRepo.createApparelProduct(cfg, ownerEmail, effectivePayload);
 
-      productsService.invalidateProductImageCache(categoryId);
-      productsService.invalidateHomeCache?.();
+      let approvalState = resolveProductApprovalState(null, approvalTableSupported);
+      if (approvalTableSupported && typeof sellerRepo.upsertProductApprovalSubmission === 'function') {
+        const subRes = await sellerRepo.upsertProductApprovalSubmission({
+          categoryId,
+          segment: cfg.segment,
+          sellerEmail: ownerEmail,
+          submissionType: 'New',
+        });
+        if (subRes?.tableSupported) {
+          approvalState = resolveProductApprovalState(subRes.record, true);
+        }
+      }
+
+      activeProdService?.invalidateProductImageCache?.(categoryId);
+      activeProdService?.invalidateHomeCache?.();
       return {
         categoryId,
         segment: cfg.segment,
-        message: 'Product created. Upload up to 5 images using PUT /api/v1/seller/products/:categoryId/images/:slot.',
+        isActive: approvalTableSupported ? 'No' : (effectivePayload.isActive || ''),
+        approvalStatus: approvalState.approvalStatus,
+        submissionType: approvalState.submissionType,
+        approvalTableSupported: approvalState.approvalTableSupported,
+        message: approvalTableSupported
+          ? 'Product submitted for Admin approval. Upload up to 5 images using PUT /api/v1/seller/products/:categoryId/images/:slot.'
+          : 'Product created. Upload up to 5 images using PUT /api/v1/seller/products/:categoryId/images/:slot.',
       };
     },
 
     async updateProduct(ownerEmail, categoryId, patch) {
+      await assertSellerApproved(ownerEmail);
       const cfg = resolveSegmentByCategoryId(categoryId);
       if (!cfg) {
         throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
       }
 
+      const approvalRes =
+        typeof sellerRepo.getProductApprovalByCategoryId === 'function'
+          ? await sellerRepo.getProductApprovalByCategoryId(categoryId)
+          : { tableSupported: false, record: null };
+      const currentApproval = resolveProductApprovalState(
+        approvalRes?.record || null,
+        Boolean(approvalRes?.tableSupported)
+      );
+
       const isElec = cfg.segment === 'electronics';
       const normalizedPatch = { ...patch };
+      const resubmitRequested = Boolean(normalizedPatch.resubmit);
+      if ('resubmit' in normalizedPatch) {
+        delete normalizedPatch.resubmit;
+      }
+
+      if (normalizedPatch.isActive === 'Yes' && !canActivateProductForApprovalState(currentApproval)) {
+        throw new AppError(
+          currentApproval.approvalStatus === 'Rejected'
+            ? 'Rejected products cannot be set Active directly. Save updates to resubmit for Admin approval.'
+            : 'This product is awaiting Admin approval and cannot be set Active yet.',
+          403,
+          'PRODUCT_NOT_APPROVED',
+          {
+            approvalStatus: currentApproval.approvalStatus,
+            rejectionReason: currentApproval.rejectionReason,
+          }
+        );
+      }
+
+      if (
+        currentApproval.approvalTableSupported &&
+        currentApproval.approvalStatus !== 'Approved' &&
+        ('isActive' in normalizedPatch || currentApproval.approvalStatus === 'Rejected')
+      ) {
+        normalizedPatch.isActive = 'No';
+      }
 
       if (!isElec && normalizedPatch.price !== undefined && normalizedPatch.price !== '' && normalizedPatch.finalPrice === undefined && normalizedPatch.discount !== undefined) {
         const mrp = Number(normalizedPatch.price);
@@ -505,16 +781,38 @@ function createSellerService({
         }
       }
 
-      const updated = isElec
-        ? await sellerRepo.updateElectronicsProduct(ownerEmail, categoryId, normalizedPatch)
-        : await sellerRepo.updateApparelProduct(cfg, ownerEmail, categoryId, normalizedPatch);
+      if (Object.keys(normalizedPatch).length > 0) {
+        const updated = isElec
+          ? await sellerRepo.updateElectronicsProduct(ownerEmail, categoryId, normalizedPatch)
+          : await sellerRepo.updateApparelProduct(cfg, ownerEmail, categoryId, normalizedPatch);
 
-      if (!updated) {
-        throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
+        if (!updated) {
+          throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
+        }
+      } else if (resubmitRequested && sellerRepo.getSellerProductDetailRaw) {
+        const existingRow = await sellerRepo.getSellerProductDetailRaw(cfg, ownerEmail, categoryId);
+        if (!existingRow) {
+          throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
+        }
       }
 
-      productsService.invalidateProductImageCache(categoryId);
-      productsService.invalidateHomeCache?.();
+      if (
+        currentApproval.approvalTableSupported &&
+        (currentApproval.approvalStatus === 'Rejected' ||
+          (resubmitRequested && currentApproval.approvalStatus !== 'Approved')) &&
+        typeof sellerRepo.upsertProductApprovalSubmission === 'function'
+      ) {
+        await sellerRepo.upsertProductApprovalSubmission({
+          categoryId,
+          segment: cfg.segment,
+          sellerEmail: ownerEmail,
+          submissionType: 'Resubmitted',
+        });
+        await sellerRepo.setSellerProductActive(cfg, ownerEmail, categoryId, 'No');
+      }
+
+      activeProdService?.invalidateProductImageCache?.(categoryId);
+      activeProdService?.invalidateHomeCache?.();
       return this.getProductDetail(ownerEmail, categoryId).catch(() => ({
         categoryId,
         segment: cfg.segment,
@@ -523,9 +821,33 @@ function createSellerService({
     },
 
     async toggleProductStatus(ownerEmail, categoryId, isActive) {
+      await assertSellerApproved(ownerEmail);
       const cfg = resolveSegmentByCategoryId(categoryId);
       if (!cfg) {
         throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
+      }
+
+      if (isActive === 'Yes' && typeof sellerRepo.getProductApprovalByCategoryId === 'function') {
+        const approvalRes = await sellerRepo.getProductApprovalByCategoryId(categoryId);
+        const approvalState = resolveProductApprovalState(
+          approvalRes?.record || null,
+          Boolean(approvalRes?.tableSupported)
+        );
+        if (!canActivateProductForApprovalState(approvalState)) {
+          throw new AppError(
+            approvalState.approvalStatus === 'Rejected'
+              ? 'Rejected products cannot be activated. Update the product and resubmit for Admin approval.'
+              : approvalState.approvalStatus === 'Suspended'
+                ? 'This product was suspended by Admin and cannot be self-activated.'
+                : 'This product is pending Admin approval and cannot be activated yet.',
+            403,
+            'PRODUCT_NOT_APPROVED',
+            {
+              approvalStatus: approvalState.approvalStatus,
+              rejectionReason: approvalState.rejectionReason,
+            }
+          );
+        }
       }
 
       const updated = await sellerRepo.setSellerProductActive(cfg, ownerEmail, categoryId, isActive);
@@ -533,12 +855,13 @@ function createSellerService({
         throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
       }
 
-      productsService.invalidateProductImageCache(categoryId);
-      productsService.invalidateHomeCache?.();
+      activeProdService?.invalidateProductImageCache?.(categoryId);
+      activeProdService?.invalidateHomeCache?.();
       return { categoryId, segment: cfg.segment, isActive };
     },
 
     async deleteProduct(ownerEmail, categoryId) {
+      await assertSellerApproved(ownerEmail);
       const cfg = resolveSegmentByCategoryId(categoryId);
       if (!cfg) {
         throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
@@ -549,8 +872,12 @@ function createSellerService({
         throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
       }
 
-      productsService.invalidateProductImageCache(categoryId);
-      productsService.invalidateHomeCache?.();
+      if (typeof sellerRepo.deleteProductApprovalByCategoryId === 'function') {
+        await sellerRepo.deleteProductApprovalByCategoryId(categoryId);
+      }
+
+      activeProdService?.invalidateProductImageCache?.(categoryId);
+      activeProdService?.invalidateHomeCache?.();
       return {
         categoryId,
         segment: cfg.segment,
@@ -560,6 +887,7 @@ function createSellerService({
     },
 
     async uploadImage(ownerEmail, categoryId, slot, fileBuffer) {
+      await assertSellerApproved(ownerEmail);
       if (!fileBuffer || !fileBuffer.length) {
         throw new AppError('Image file is required.', 400, 'IMAGE_REQUIRED');
       }
@@ -595,6 +923,7 @@ function createSellerService({
     },
 
     async removeImage(ownerEmail, categoryId, slot) {
+      await assertSellerApproved(ownerEmail);
       const cfg = resolveSegmentByCategoryId(categoryId);
       if (!cfg) {
         throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
@@ -627,8 +956,12 @@ function createSellerService({
 
     async listOrders(
       ownerEmail,
-      { filter, date, search, q, paymentMode = 'all', sortBy = 'newest', pageIndex, pageSize }
+      { filter, date, search, q, paymentMode = 'all', sortBy = 'newest', pageIndex, pageSize },
+      opts = {}
     ) {
+      if (!opts.skipApprovalCheck) {
+        await assertSellerApproved(ownerEmail);
+      }
       const searchText = String(search ?? q ?? '').trim();
       const hasExtra = Boolean((paymentMode && paymentMode !== 'all') || (sortBy && sortBy !== 'newest'));
       const args = [ownerEmail, filter, pageIndex, pageSize, date, searchText];
@@ -651,6 +984,7 @@ function createSellerService({
     },
 
     async updateOrderPacking(ownerEmail, orderId, { packingStatus, itemId }) {
+      await assertSellerApproved(ownerEmail);
       const res = await sellerRepo.updateSellerOrderPacking(
         ownerEmail,
         orderId,
@@ -669,20 +1003,271 @@ function createSellerService({
     },
 
     async getProfile(ownerEmail) {
-      const row = await sellerRepo.getSellerProfileDetails(ownerEmail);
+      const [row, regResult, photoResult] = await Promise.all([
+        sellerRepo.getSellerProfileDetails(ownerEmail),
+        sellerRepo.getBusinessRegistrationByEmail
+          ? sellerRepo.getBusinessRegistrationByEmail(ownerEmail)
+          : Promise.resolve(null),
+        sellerRepo.getSellerProfilePhotoMetaByEmail
+          ? sellerRepo.getSellerProfilePhotoMetaByEmail(ownerEmail)
+          : Promise.resolve(null),
+      ]);
+      if (!row) {
+        throw new AppError('Seller profile not found.', 404, 'SELLER_NOT_FOUND');
+      }
+      const state = resolveSellerApprovalState(regResult);
+      const photoState = formatSellerPhotoState(row.id, photoResult);
+      return {
+        id: row.id,
+        userName: row.UserName || '',
+        email: String(row.Emailid || ownerEmail).trim(),
+        mobile: row.Mobile || '',
+        registrationDate: row.Acc_CreatedDate || '',
+        activeStatus: row.ActiveStatus || '',
+        extendedProfileSupported: state.tableSupported,
+        approvalStatus: state.approvalStatus,
+        rejectionReason: state.rejectionReason,
+        reviewedDate: state.reviewedDate,
+        businessRegistration: state.businessRegistration,
+        ...photoState,
+        missingTablesNote: state.tableSupported
+          ? ''
+          : 'BusinessRegistrationDetails table is not available in the active database.',
+      };
+    },
+
+    async getProfilePhotoMeta(ownerEmail) {
+      const [row, photoResult] = await Promise.all([
+        sellerRepo.getSellerProfileDetails(ownerEmail),
+        sellerRepo.getSellerProfilePhotoMetaByEmail
+          ? sellerRepo.getSellerProfilePhotoMetaByEmail(ownerEmail)
+          : Promise.resolve({ tableSupported: false, record: null }),
+      ]);
       if (!row) {
         throw new AppError('Seller profile not found.', 404, 'SELLER_NOT_FOUND');
       }
       return {
-        id: row.id,
-        userName: row.UserName || '',
-        email: row.Emailid || ownerEmail,
-        mobile: row.Mobile || '',
-        registrationDate: row.Acc_CreatedDate || '',
-        activeStatus: row.ActiveStatus || '',
-        extendedProfileSupported: false,
-        missingTablesNote:
-          'Business Information, Bank Account Information, and Seller Photo/Banner tables do not exist in the 4 restored SQL Server databases.',
+        sellerId: row.id,
+        ...formatSellerPhotoState(row.id, photoResult),
+      };
+    },
+
+    async uploadProfilePhoto(ownerEmail, file) {
+      const fileBuffer = file?.buffer;
+      if (!fileBuffer || !fileBuffer.length) {
+        throw new AppError('Profile photo image file is required.', 400, 'IMAGE_REQUIRED');
+      }
+      const detectedMime = detectImageMime(fileBuffer);
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(detectedMime)) {
+        throw new AppError(
+          'Only JPEG, PNG, and WebP profile photos are supported.',
+          400,
+          'INVALID_IMAGE_TYPE'
+        );
+      }
+
+      const accountRow = await sellerRepo.getSellerProfileDetails(ownerEmail);
+      if (!accountRow) {
+        throw new AppError('Seller account not found.', 404, 'SELLER_NOT_FOUND');
+      }
+      if (String(accountRow.ActiveStatus || '').toUpperCase() !== 'ACTIVE') {
+        throw new AppError(
+          'Seller account must be ACTIVE (OTP verified) before uploading a profile photo.',
+          403,
+          'SELLER_INACTIVE'
+        );
+      }
+
+      const canonicalEmail = String(accountRow.Emailid || ownerEmail).trim();
+      const fileName = sanitizeUploadFileName(file?.originalname);
+      const saved = await sellerRepo.upsertSellerProfilePhoto(canonicalEmail, {
+        photoBuffer: fileBuffer,
+        contentType: detectedMime,
+        fileName,
+      });
+      return {
+        sellerId: accountRow.id,
+        ...formatSellerPhotoState(accountRow.id, saved),
+      };
+    },
+
+    async removeProfilePhoto(ownerEmail) {
+      const accountRow = await sellerRepo.getSellerProfileDetails(ownerEmail);
+      if (!accountRow) {
+        throw new AppError('Seller account not found.', 404, 'SELLER_NOT_FOUND');
+      }
+      if (String(accountRow.ActiveStatus || '').toUpperCase() !== 'ACTIVE') {
+        throw new AppError('Seller account is inactive.', 403, 'SELLER_INACTIVE');
+      }
+      const canonicalEmail = String(accountRow.Emailid || ownerEmail).trim();
+      const delRes = await sellerRepo.deleteSellerProfilePhoto(canonicalEmail);
+      return {
+        sellerId: accountRow.id,
+        removed: Boolean(delRes?.removed),
+        ...formatSellerPhotoState(accountRow.id, {
+          tableSupported: Boolean(delRes?.tableSupported),
+          record: null,
+        }),
+      };
+    },
+
+    async getProfilePhotoBinary(sellerId) {
+      const row = await sellerRepo.getSellerProfilePhotoBinaryBySellerId(sellerId);
+      if (!row || !row.PhotoData || !row.PhotoData.length) {
+        throw new AppError('Seller profile photo not found.', 404, 'PROFILE_PHOTO_NOT_FOUND');
+      }
+      const buffer = Buffer.isBuffer(row.PhotoData) ? row.PhotoData : Buffer.from(row.PhotoData);
+      const storedMime = String(row.ContentType || '').trim().toLowerCase();
+      const mimeType = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(storedMime)
+        ? storedMime
+        : detectImageMime(buffer);
+      const updatedTs = row.UpdatedOn ? new Date(row.UpdatedOn).getTime() : 0;
+      const etag = `"seller-photo-${Number(sellerId)}-${updatedTs || buffer.length}"`;
+      return {
+        buffer,
+        mimeType,
+        fileName: row.FileName || null,
+        etag,
+      };
+    },
+
+    async getBusinessRegistration(ownerEmail) {
+      const [accountRow, regResult, photoResult] = await Promise.all([
+        sellerRepo.getSellerProfileDetails(ownerEmail),
+        sellerRepo.getBusinessRegistrationByEmail(ownerEmail),
+        sellerRepo.getSellerProfilePhotoMetaByEmail
+          ? sellerRepo.getSellerProfilePhotoMetaByEmail(ownerEmail)
+          : Promise.resolve(null),
+      ]);
+      if (!accountRow) {
+        throw new AppError('Seller account not found.', 404, 'SELLER_NOT_FOUND');
+      }
+      const state = resolveSellerApprovalState(regResult);
+      const photoState = formatSellerPhotoState(accountRow.id, photoResult);
+      return {
+        seller: {
+          id: accountRow.id,
+          userName: accountRow.UserName || '',
+          email: String(accountRow.Emailid || ownerEmail).trim(),
+          mobile: accountRow.Mobile || '',
+          registrationDate: accountRow.Acc_CreatedDate || '',
+          activeStatus: accountRow.ActiveStatus || '',
+          ...photoState,
+        },
+        ...photoState,
+        ...state,
+      };
+    },
+
+    async getBusinessRegistrationOptions() {
+      return sellerRepo.getBusinessRegistrationFieldOptions();
+    },
+
+    async submitBusinessRegistration(ownerEmail, payload) {
+      const accountRow = await sellerRepo.getSellerProfileDetails(ownerEmail);
+      if (!accountRow) {
+        throw new AppError('Seller account not found.', 404, 'SELLER_NOT_FOUND');
+      }
+      if (String(accountRow.ActiveStatus || '').toUpperCase() !== 'ACTIVE') {
+        throw new AppError(
+          'Seller account must be ACTIVE (OTP verified) before submitting Business Registration.',
+          403,
+          'SELLER_INACTIVE'
+        );
+      }
+
+      const canonicalEmail = String(accountRow.Emailid || ownerEmail).trim();
+      const existingReg = await sellerRepo.getBusinessRegistrationByEmail(canonicalEmail);
+      const currentState = resolveSellerApprovalState(existingReg);
+      if (!currentState.tableSupported) {
+        throw new AppError(
+          'BusinessRegistrationDetails table is not available in this database.',
+          501,
+          'FEATURE_REQUIRES_DB_SP_APPROVAL'
+        );
+      }
+      if (currentState.approvalStatus === 'Pending') {
+        throw new AppError(
+          'Your Business Registration has already been submitted and is pending Admin approval.',
+          409,
+          'BUSINESS_ALREADY_PENDING'
+        );
+      }
+      if (currentState.approvalStatus === 'Approved') {
+        throw new AppError(
+          'Your Business Registration is already approved.',
+          409,
+          'BUSINESS_ALREADY_APPROVED'
+        );
+      }
+
+      const { insertedId, latest } = await sellerRepo.insertBusinessRegistrationDetails(
+        canonicalEmail,
+        payload
+      );
+      const photoResult = sellerRepo.getSellerProfilePhotoMetaByEmail
+        ? await sellerRepo.getSellerProfilePhotoMetaByEmail(canonicalEmail)
+        : null;
+      const photoState = formatSellerPhotoState(accountRow.id, photoResult);
+      const nextState = resolveSellerApprovalState(latest);
+      const user = {
+        role: 'seller',
+        email: canonicalEmail,
+        mobile: accountRow.Mobile || '',
+        userName: accountRow.UserName || '',
+        approvalStatus: nextState.approvalStatus,
+        hasBusinessDetails: Boolean(nextState.businessRegistration),
+        businessTableSupported: nextState.tableSupported,
+        hasProfilePhoto: photoState.hasProfilePhoto,
+        profilePhotoUrl: photoState.profilePhotoUrl,
+        profilePhotoUpdatedAt: photoState.profilePhotoUpdatedAt,
+      };
+      const token = signAuthToken(user);
+      return {
+        businessRegistrationId: insertedId || nextState.businessRegistration?.businessRegistrationId || 0,
+        token,
+        user,
+        ...photoState,
+        ...nextState,
+      };
+    },
+
+    async refreshSellerSession(ownerEmail) {
+      const [accountRow, regResult, photoResult] = await Promise.all([
+        sellerRepo.getSellerProfileDetails(ownerEmail),
+        sellerRepo.getBusinessRegistrationByEmail(ownerEmail),
+        sellerRepo.getSellerProfilePhotoMetaByEmail
+          ? sellerRepo.getSellerProfilePhotoMetaByEmail(ownerEmail)
+          : Promise.resolve(null),
+      ]);
+      if (!accountRow) {
+        throw new AppError('Seller account not found.', 404, 'SELLER_NOT_FOUND');
+      }
+      if (String(accountRow.ActiveStatus || '').toUpperCase() !== 'ACTIVE') {
+        throw new AppError('Seller account is inactive.', 403, 'SELLER_INACTIVE');
+      }
+
+      const canonicalEmail = String(accountRow.Emailid || ownerEmail).trim();
+      const state = resolveSellerApprovalState(regResult);
+      const photoState = formatSellerPhotoState(accountRow.id, photoResult);
+      const user = {
+        role: 'seller',
+        email: canonicalEmail,
+        mobile: accountRow.Mobile || '',
+        userName: accountRow.UserName || '',
+        approvalStatus: state.approvalStatus,
+        hasBusinessDetails: Boolean(state.businessRegistration),
+        businessTableSupported: state.tableSupported,
+        hasProfilePhoto: photoState.hasProfilePhoto,
+        profilePhotoUrl: photoState.profilePhotoUrl,
+        profilePhotoUpdatedAt: photoState.profilePhotoUpdatedAt,
+      };
+      const token = signAuthToken(user);
+      return {
+        token,
+        user,
+        ...photoState,
+        ...state,
       };
     },
 

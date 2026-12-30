@@ -47,6 +47,8 @@ function AdminShell() {
   const [sidebarScrolling, setSidebarScrolling] = useState(false);
   const [quickJump, setQuickJump] = useState('');
   const [alertCount, setAlertCount] = useState<number | null>(null);
+  const [pendingSellerCount, setPendingSellerCount] = useState<number>(0);
+  const [pendingProductCount, setPendingProductCount] = useState<number>(0);
   const [adminDisplayName, setAdminDisplayName] = useState<string>(user?.userName || 'Super Admin');
   const scrollTimerRef = useRef<number | null>(null);
 
@@ -62,15 +64,40 @@ function AdminShell() {
 
   useEffect(() => {
     if (!user) return;
-    api.notifications().then(
-      (res) => setAlertCount(res.summary.totalAlerts),
-      () => setAlertCount(null)
-    );
+    let active = true;
+    const syncCounts = () => {
+      api.notifications().then(
+        (res) => {
+          if (!active) return;
+          setAlertCount(res.summary.totalAlerts);
+          setPendingSellerCount(Number(res.summary.pendingSellerApprovals || 0));
+          setPendingProductCount(Number(res.summary.pendingProductApprovals || 0));
+        },
+        () => {
+          if (!active) return;
+          setAlertCount(null);
+          setPendingSellerCount(0);
+          setPendingProductCount(0);
+        }
+      );
+    };
+    syncCounts();
     api.adminUsers().then(
-      (res) => setAdminDisplayName(res.currentOperator.displayName || user.userName || 'Super Admin'),
+      (res) => {
+        if (active) {
+          setAdminDisplayName(res.currentOperator.displayName || user.userName || 'Super Admin');
+        }
+      },
       () => {}
     );
-  }, [user, location.pathname]);
+    const intervalId = window.setInterval(syncCounts, 90000);
+    window.addEventListener('philowins:refresh-badges', syncCounts);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('philowins:refresh-badges', syncCounts);
+    };
+  }, [user]);
 
   useEffect(() => {
     return () => {
@@ -140,7 +167,11 @@ function AdminShell() {
                 >
                   <NavIcon name={item.key} />
                   <span>{item.label}</span>
-                  {item.key === 'notifications' && alertCount !== null && alertCount > 0 ? (
+                  {item.key === 'sellers' && pendingSellerCount > 0 ? (
+                    <span className="nav-pill alert">{pendingSellerCount}</span>
+                  ) : item.key === 'products' && pendingProductCount > 0 ? (
+                    <span className="nav-pill alert">{pendingProductCount}</span>
+                  ) : item.key === 'notifications' && alertCount !== null && alertCount > 0 ? (
                     <span className="nav-pill alert">{alertCount}</span>
                   ) : item.tag ? (
                     <span className="nav-pill">{item.tag}</span>
@@ -209,7 +240,12 @@ function AdminShell() {
 function ProductsRoute() {
   const [searchParams] = useSearchParams();
   const q = searchParams.get('search') || '';
-  return <ProductsPage key={`products:${q}`} initialSearch={q} />;
+  const tab = searchParams.get('tab') || '';
+  const allowedTabs = ['all', 'pending_approval', 'rejected', 'out_of_stock', 'inactive', 'ratings'] as const;
+  const initialTab = allowedTabs.includes(tab as (typeof allowedTabs)[number])
+    ? (tab as (typeof allowedTabs)[number])
+    : 'all';
+  return <ProductsPage key={`products:${q}:${initialTab}`} initialSearch={q} initialTab={initialTab} />;
 }
 
 function OrdersRoute() {

@@ -55,6 +55,14 @@ export interface AdminUser {
   userName?: string;
 }
 
+export interface AdminSellerOption {
+  id: number;
+  email: string;
+  userName: string;
+  activeStatus: string;
+  businessName: string | null;
+}
+
 export interface PageMeta {
   pageIndex: number;
   pageSize: number;
@@ -144,6 +152,7 @@ export interface AdminDashboard {
     lowStockProducts: number;
     pendingSellerApprovals: number | null;
     pendingProductApprovals: number | null;
+    rejectedProductApprovals?: number | null;
     totalPlatformCommission: number | null;
     pendingSellerPayouts: number | null;
   };
@@ -168,6 +177,8 @@ export interface AdminDashboard {
     email: string;
     mobile: string;
     activeStatus: string;
+    hasProfilePhoto?: boolean;
+    profilePhotoUrl?: string | null;
     activeProducts: number;
     totalProducts: number;
     orders: number;
@@ -197,6 +208,37 @@ export interface AdminDashboard {
   }>;
 }
 
+export type SellerApprovalStatus =
+  | 'NOT_SUBMITTED'
+  | 'Pending'
+  | 'Approved'
+  | 'Rejected'
+  | 'Suspended'
+  | string;
+
+export interface BusinessRegistrationRecord {
+  businessRegistrationId: number;
+  businessName: string;
+  businessRegistrationAddress: string;
+  officeAddress: string;
+  businessType: string;
+  businessRegistrationNumber: string;
+  gstin: string | null;
+  businessPAN: string;
+  yearOfEstablishment: string;
+  businessCategory: string;
+  accountHolderName: string;
+  bankName: string;
+  accountNumber: string;
+  ifscCode: string;
+  branchName: string;
+  createdDate: string | null;
+  sellerEmail: string;
+  approvalStatus: SellerApprovalStatus;
+  rejectionReason: string | null;
+  reviewedDate: string | null;
+}
+
 export interface AdminSellerRow {
   id: number;
   userName: string;
@@ -204,7 +246,22 @@ export interface AdminSellerRow {
   mobile: string;
   registrationDate: string;
   activeStatus: string;
+  businessRegistrationId?: number | null;
   businessName: string | null;
+  businessType?: string | null;
+  businessCategory?: string | null;
+  businessPAN?: string | null;
+  gstin?: string | null;
+  bankName?: string | null;
+  approvalStatus?: SellerApprovalStatus;
+  rejectionReason?: string | null;
+  businessSubmittedAt?: string | null;
+  reviewedDate?: string | null;
+  hasProfilePhoto?: boolean;
+  profilePhotoUrl?: string | null;
+  profilePhotoUpdatedAt?: string | null;
+  profilePhotoFileName?: string | null;
+  profilePhotoContentType?: string | null;
   products: {
     total: number;
     active: number;
@@ -237,6 +294,19 @@ export interface AdminSellerDetail {
     mobile: string;
     registrationDate: string;
     activeStatus: string;
+    hasProfilePhoto?: boolean;
+    profilePhotoUrl?: string | null;
+    profilePhotoUpdatedAt?: string | null;
+    profilePhotoFileName?: string | null;
+    profilePhotoContentType?: string | null;
+  };
+  profilePhoto?: {
+    hasProfilePhoto: boolean;
+    profilePhotoUrl: string | null;
+    updatedAt: string | null;
+    fileName: string | null;
+    contentType: string | null;
+    tableSupported: boolean;
   };
   products: AdminSellerRow['products'];
   orders: AdminSellerRow['orders'];
@@ -263,6 +333,10 @@ export interface AdminSellerDetail {
     completedPayouts: number | null;
   };
   extendedProfileSupported: boolean;
+  approvalStatus?: SellerApprovalStatus;
+  rejectionReason?: string | null;
+  reviewedDate?: string | null;
+  businessRegistration?: BusinessRegistrationRecord | null;
   missingFieldsNote: string;
 }
 
@@ -301,6 +375,13 @@ export interface AdminProduct {
   totalStock: number;
   isAvailable: string;
   isActive: string;
+  approvalStatus?: 'Pending' | 'Approved' | 'Rejected' | 'Suspended' | string;
+  submissionType?: string;
+  rejectionReason?: string | null;
+  submittedDate?: string | null;
+  reviewedBy?: string | null;
+  reviewedDate?: string | null;
+  approvalTableSupported?: boolean;
   dateAdded: string;
   ownerEmail: string;
   ownerName?: string;
@@ -625,6 +706,8 @@ export interface AdminNotificationsData {
     lowStockCount: number;
     inactiveSellers: number;
     unverifiedCustomers: number;
+    pendingSellerApprovals?: number;
+    pendingProductApprovals?: number;
   };
   alerts: Array<{
     id: string;
@@ -737,8 +820,18 @@ export const session = {
   clear: () => {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
+    clearApiGetCache();
   },
 };
+
+const CLIENT_GET_CACHE_TTL_MS = 20000;
+const apiGetCache = new Map<string, { value: unknown; cachedAt: number }>();
+const apiInFlightGets = new Map<string, Promise<unknown>>();
+
+export function clearApiGetCache() {
+  apiGetCache.clear();
+  apiInFlightGets.clear();
+}
 
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: (() => void) | null) {
@@ -773,7 +866,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function performRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = session.token();
   const method = String(init.method || 'GET').toUpperCase();
   const maxAttempts = method === 'GET' ? 2 : 1;
@@ -834,6 +927,38 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body.data as T;
 }
 
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = String(init.method || 'GET').toUpperCase();
+  if (method !== 'GET') {
+    const data = await performRequest<T>(path, init);
+    clearApiGetCache();
+    return data;
+  }
+
+  const cacheKey = `${session.token() || 'anon'}:${path}`;
+  const cached = apiGetCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < CLIENT_GET_CACHE_TTL_MS) {
+    return cached.value as T;
+  }
+
+  const inFlight = apiInFlightGets.get(cacheKey);
+  if (inFlight) {
+    return inFlight as Promise<T>;
+  }
+
+  const reqPromise = performRequest<T>(path, init)
+    .then((data) => {
+      apiGetCache.set(cacheKey, { value: data, cachedAt: Date.now() });
+      return data;
+    })
+    .finally(() => {
+      apiInFlightGets.delete(cacheKey);
+    });
+
+  apiInFlightGets.set(cacheKey, reqPromise);
+  return reqPromise;
+}
+
 const q = (params: Record<string, string | number | undefined>) => {
   const s = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -866,21 +991,98 @@ export const api = {
   dashboard: (params: { period?: string; fromDate?: string; toDate?: string } = {}) =>
     request<AdminDashboard>(`/admin/dashboard${q(params)}`),
 
+  sellerOptions: () => request<{ items: AdminSellerOption[] }>('/admin/seller-options'),
+
   sellers: (params: { status?: string; search?: string; sortBy?: string; pageIndex?: number; pageSize?: number } = {}) =>
-    request<PageMeta & { summary: { total: number; active: number; inactive: number; pendingApprovals: number | null }; items: AdminSellerRow[] }>(
-      `/admin/sellers${q(params)}`
-    ),
+    request<
+      PageMeta & {
+        summary: {
+          total: number;
+          active: number;
+          inactive: number;
+          pendingApprovals: number | null;
+          approvedCount?: number | null;
+          rejectedCount?: number | null;
+          notSubmittedCount?: number | null;
+          suspendedCount?: number | null;
+          businessTableSupported?: boolean;
+        };
+        items: AdminSellerRow[];
+      }
+    >(`/admin/sellers${q(params)}`),
   sellerDetail: (email: string) => request<AdminSellerDetail>(`/admin/sellers/${encodeURIComponent(email)}`),
   sellerUpdateStatus: (email: string, activeStatus: 'ACTIVE' | 'INACTIVE') =>
     request<{ email: string; activeStatus: string; updated: boolean; effect: string }>(
       `/admin/sellers/${encodeURIComponent(email)}/status`,
       { method: 'PATCH', body: JSON.stringify({ activeStatus }) }
     ),
+  sellerApproveKyc: (email: string) =>
+    request<{
+      email: string;
+      approvalStatus: SellerApprovalStatus;
+      rejectionReason: string | null;
+      reviewedDate: string | null;
+      businessRegistration: BusinessRegistrationRecord | null;
+      updated: boolean;
+      effect: string;
+    }>(`/admin/sellers/${encodeURIComponent(email)}/approve-kyc`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  sellerRejectKyc: (email: string, rejectionReason: string) =>
+    request<{
+      email: string;
+      approvalStatus: SellerApprovalStatus;
+      rejectionReason: string | null;
+      reviewedDate: string | null;
+      businessRegistration: BusinessRegistrationRecord | null;
+      updated: boolean;
+      effect: string;
+    }>(`/admin/sellers/${encodeURIComponent(email)}/reject-kyc`, {
+      method: 'POST',
+      body: JSON.stringify({ rejectionReason }),
+    }),
+  sellerUpdateApproval: (
+    email: string,
+    approvalStatus: 'Approved' | 'Rejected' | 'Pending' | 'Suspended',
+    rejectionReason?: string | null
+  ) =>
+    request<{
+      email: string;
+      approvalStatus: SellerApprovalStatus;
+      rejectionReason: string | null;
+      reviewedDate: string | null;
+      businessRegistration: BusinessRegistrationRecord | null;
+      updated: boolean;
+      effect: string;
+    }>(`/admin/sellers/${encodeURIComponent(email)}/approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ approvalStatus, rejectionReason: rejectionReason ?? null }),
+    }),
   sellerDashboard: (email: string, date?: string) =>
     request<SellerDashboardLegacy>(`/admin/sellers/${encodeURIComponent(email)}/dashboard${q({ date })}`),
-  sellerProducts: (email: string, segment: ProductSegment, pageIndex: number, pageSize = 20, status = 'all') =>
-    request<PageMeta & { items: AdminProduct[] }>(
-      `/admin/sellers/${encodeURIComponent(email)}/products${q({ segment, status, pageIndex, pageSize })}`
+  sellerProducts: (
+    email: string,
+    segment: ProductSegment,
+    pageIndex: number,
+    pageSize = 20,
+    status = 'all',
+    approvalStatus: 'all' | 'pending' | 'approved' | 'rejected' | 'suspended' = 'all'
+  ) =>
+    request<
+      PageMeta & {
+        approvalStatus?: string;
+        approvalTableSupported?: boolean;
+        approvalSummary?: {
+          pending: number;
+          approved: number;
+          rejected: number;
+          suspended: number;
+        };
+        items: AdminProduct[];
+      }
+    >(
+      `/admin/sellers/${encodeURIComponent(email)}/products${q({ segment, status, approvalStatus, pageIndex, pageSize })}`
     ),
   sellerOrders: (email: string, filter: OrderFilter, pageIndex: number, pageSize = 20) =>
     request<PageMeta & { items: OrderLine[] }>(
@@ -890,6 +1092,7 @@ export const api = {
   products: (params: {
     segment?: ProductSegment;
     status?: string;
+    approvalStatus?: 'all' | 'pending' | 'approved' | 'rejected' | 'suspended';
     stockStatus?: string;
     ownerEmail?: string;
     search?: string;
@@ -897,15 +1100,72 @@ export const api = {
     pageIndex?: number;
     pageSize?: number;
   } = {}) =>
-    request<PageMeta & { segmentCounts: Record<string, number>; items: AdminProduct[] }>(
-      `/admin/products${q(params)}`
-    ),
+    request<
+      PageMeta & {
+        approvalStatus?: string;
+        approvalTableSupported?: boolean;
+        approvalSummary?: {
+          pending: number;
+          approvedTracked: number;
+          rejected: number;
+          suspended: number;
+        };
+        segmentCounts: Record<string, number>;
+        items: AdminProduct[];
+      }
+    >(`/admin/products${q(params)}`),
   productDetail: (categoryId: string) => request<AdminProductDetail>(`/admin/products/${encodeURIComponent(categoryId)}`),
   productUpdateStatus: (categoryId: string, isActive: 'Yes' | 'No') =>
     request<{ categoryId: string; segment: string; isActive: string; updated: boolean }>(
       `/admin/products/${encodeURIComponent(categoryId)}/status`,
       { method: 'PATCH', body: JSON.stringify({ isActive }) }
     ),
+  productApprove: (categoryId: string) =>
+    request<{
+      categoryId: string;
+      segment: string;
+      isActive: string;
+      approvalStatus: string;
+      rejectionReason: string | null;
+      reviewedBy: string | null;
+      reviewedDate: string | null;
+      updated: boolean;
+      effect: string;
+    }>(`/admin/products/${encodeURIComponent(categoryId)}/approve`, { method: 'POST', body: JSON.stringify({}) }),
+  productReject: (categoryId: string, rejectionReason: string) =>
+    request<{
+      categoryId: string;
+      segment: string;
+      isActive: string;
+      approvalStatus: string;
+      rejectionReason: string | null;
+      reviewedBy: string | null;
+      reviewedDate: string | null;
+      updated: boolean;
+      effect: string;
+    }>(`/admin/products/${encodeURIComponent(categoryId)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ rejectionReason }),
+    }),
+  productUpdateApproval: (
+    categoryId: string,
+    approvalStatus: 'Approved' | 'Rejected' | 'Pending' | 'Suspended',
+    rejectionReason?: string | null
+  ) =>
+    request<{
+      categoryId: string;
+      segment: string;
+      isActive: string;
+      approvalStatus: string;
+      rejectionReason: string | null;
+      reviewedBy: string | null;
+      reviewedDate: string | null;
+      updated: boolean;
+      effect: string;
+    }>(`/admin/products/${encodeURIComponent(categoryId)}/approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ approvalStatus, rejectionReason: rejectionReason ?? null }),
+    }),
   ratings: (params: { productId?: string; minRating?: number; search?: string; pageIndex?: number; pageSize?: number } = {}) =>
     request<PageMeta & { items: AdminRatingRow[] }>(`/admin/ratings${q(params)}`),
 

@@ -313,8 +313,21 @@ export const SellerDashboardScreen: React.FC<{
         >
           {/* Product Overview & Date Filter Card */}
           <View style={styles.overviewCard}>
-            <View style={{ flex: 1, minWidth: 190 }}>
-              <Text style={styles.overviewTitle}>Product Over View</Text>
+            <View style={styles.overviewLeftBlock}>
+              <View style={styles.overviewTitleRow}>
+                <Text style={styles.overviewTitle}>Product Over View</Text>
+                <TouchableOpacity
+                  onPress={handleRefreshAll}
+                  disabled={refreshing || dashLoading}
+                  style={[styles.dashRefreshBtn, (refreshing || dashLoading) && styles.dashRefreshBusy]}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="refresh-outline" size={15} color="#0F172A" />
+                  <Text style={styles.dashRefreshTxt}>
+                    {refreshing ? 'Refreshing...' : 'Refresh'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
               <Text style={styles.breadcrumb}>
                 Home &gt; <Text style={styles.breadcrumbActive}>DashBoard</Text>
               </Text>
@@ -374,6 +387,7 @@ export const SellerDashboardScreen: React.FC<{
                 <Text style={styles.kpiValue}>
                   {formatInr(dashData?.kpis.dailySales ?? 0)}
                 </Text>
+                <Text style={styles.kpiSubNote}>Date: {selectedDate}</Text>
               </View>
             </LinearGradient>
 
@@ -387,6 +401,7 @@ export const SellerDashboardScreen: React.FC<{
               <View style={styles.kpiTextCol}>
                 <Text style={styles.kpiLabel}>Daily Orders</Text>
                 <Text style={styles.kpiValue}>{dashData?.kpis.dailyOrders ?? 0}</Text>
+                <Text style={styles.kpiSubNote}>Date: {selectedDate}</Text>
               </View>
             </LinearGradient>
 
@@ -541,9 +556,33 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 12,
   },
+  overviewLeftBlock: {
+    flex: 1,
+    minWidth: 210,
+    gap: 4,
+  },
+  overviewTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
   overviewTitle: { fontSize: 19, fontWeight: '800', color: '#0F172A' },
-  breadcrumb: { fontSize: 13, color: '#64748B', marginTop: 3 },
+  breadcrumb: { fontSize: 13, color: '#64748B', marginTop: 1 },
   breadcrumbActive: { color: '#2563EB', fontWeight: '700' },
+  dashRefreshBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+  },
+  dashRefreshBusy: { opacity: 0.65 },
+  dashRefreshTxt: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
 
   kpiGrid: {
     flexDirection: 'row',

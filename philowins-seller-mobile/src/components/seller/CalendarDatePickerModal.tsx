@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -75,12 +76,23 @@ export const CalendarDatePickerModal: React.FC<CalendarDatePickerModalProps> = (
 
   const [viewYear, setViewYear] = useState(initialParts.year);
   const [viewMonth, setViewMonth] = useState(initialParts.month);
+  const [pickerMode, setPickerMode] = useState<'days' | 'monthYear'>('days');
+
+  const yearList = useMemo(() => {
+    const currentYear = new Date().getFullYear();
+    const list: number[] = [];
+    for (let y = currentYear + 1; y >= 1950; y -= 1) {
+      list.push(y);
+    }
+    return list;
+  }, []);
 
   useEffect(() => {
     if (visible) {
       const target = parseIsoParts(selectedDate) || parseIsoParts(todayIso)!;
       setViewYear(target.year);
       setViewMonth(target.month);
+      setPickerMode('days');
     }
   }, [visible, selectedDate, todayIso]);
 
@@ -137,9 +149,20 @@ export const CalendarDatePickerModal: React.FC<CalendarDatePickerModalProps> = (
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.monthLabel}>
-              {MONTH_NAMES[viewMonth]} {viewYear}
-            </Text>
+            <TouchableOpacity
+              onPress={() => setPickerMode((m) => (m === 'days' ? 'monthYear' : 'days'))}
+              style={styles.monthToggleBtn}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.monthLabel}>
+                {MONTH_NAMES[viewMonth]} {viewYear}
+              </Text>
+              <Ionicons
+                name={pickerMode === 'monthYear' ? 'chevron-up' : 'chevron-down'}
+                size={14}
+                color="#1D4ED8"
+              />
+            </TouchableOpacity>
 
             <View style={styles.navBtnGroup}>
               <TouchableOpacity
@@ -159,51 +182,96 @@ export const CalendarDatePickerModal: React.FC<CalendarDatePickerModalProps> = (
             </View>
           </View>
 
-          {/* Weekday Headers */}
-          <View style={styles.weekRow}>
-            {WEEKDAYS.map((wd) => (
-              <View key={wd} style={styles.weekCell}>
-                <Text style={styles.weekTxt}>{wd}</Text>
+          {pickerMode === 'monthYear' ? (
+            <View style={styles.ymPanel}>
+              <Text style={styles.ymSubLabel}>Select Month</Text>
+              <View style={styles.ymGrid}>
+                {MONTH_NAMES.map((mName, idx) => {
+                  const active = idx === viewMonth;
+                  return (
+                    <TouchableOpacity
+                      key={mName}
+                      onPress={() => setViewMonth(idx)}
+                      style={[styles.ymChip, active && styles.ymChipActive]}
+                    >
+                      <Text style={[styles.ymChipTxt, active && styles.ymChipTxtActive]}>
+                        {mName.slice(0, 3)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
-            ))}
-          </View>
 
-          {/* Day Grid */}
-          <View style={styles.grid}>
-            {cells.map((cell, idx) => {
-              if (!cell.day || !cell.iso) {
-                return <View key={`empty_${idx}`} style={styles.daySlot} />;
-              }
-              const isSelected = selectedDate === cell.iso;
-              const isToday = todayIso === cell.iso;
-              return (
-                <TouchableOpacity
-                  key={cell.iso}
-                  onPress={() => {
-                    onSelectDate(cell.iso!);
-                    onClose();
-                  }}
-                  style={[
-                    styles.daySlot,
-                    styles.dayBtn,
-                    isToday && !isSelected && styles.dayToday,
-                    isSelected && styles.daySelected,
-                  ]}
-                  activeOpacity={0.8}
-                >
-                  <Text
-                    style={[
-                      styles.dayTxt,
-                      isToday && !isSelected && styles.dayTodayTxt,
-                      isSelected && styles.daySelectedTxt,
-                    ]}
-                  >
-                    {cell.day}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+              <Text style={[styles.ymSubLabel, { marginTop: 8 }]}>Select Year</Text>
+              <ScrollView style={styles.yearScroll} contentContainerStyle={styles.ymGrid}>
+                {yearList.map((yr) => {
+                  const active = yr === viewYear;
+                  return (
+                    <TouchableOpacity
+                      key={yr}
+                      onPress={() => {
+                        setViewYear(yr);
+                        setPickerMode('days');
+                      }}
+                      style={[styles.ymChip, active && styles.ymChipActive]}
+                    >
+                      <Text style={[styles.ymChipTxt, active && styles.ymChipTxtActive]}>
+                        {yr}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : (
+            <>
+              {/* Weekday Headers */}
+              <View style={styles.weekRow}>
+                {WEEKDAYS.map((wd) => (
+                  <View key={wd} style={styles.weekCell}>
+                    <Text style={styles.weekTxt}>{wd}</Text>
+                  </View>
+                ))}
+              </View>
+
+              {/* Day Grid */}
+              <View style={styles.grid}>
+                {cells.map((cell, idx) => {
+                  if (!cell.day || !cell.iso) {
+                    return <View key={`empty_${idx}`} style={styles.daySlot} />;
+                  }
+                  const isSelected = selectedDate === cell.iso;
+                  const isToday = todayIso === cell.iso;
+                  return (
+                    <TouchableOpacity
+                      key={cell.iso}
+                      onPress={() => {
+                        onSelectDate(cell.iso!);
+                        onClose();
+                      }}
+                      style={[
+                        styles.daySlot,
+                        styles.dayBtn,
+                        isToday && !isSelected && styles.dayToday,
+                        isSelected && styles.daySelected,
+                      ]}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.dayTxt,
+                          isToday && !isSelected && styles.dayTodayTxt,
+                          isSelected && styles.daySelectedTxt,
+                        ]}
+                      >
+                        {cell.day}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </>
+          )}
 
           {/* Footer Shortcuts */}
           <View style={styles.footerRow}>
@@ -293,7 +361,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  monthLabel: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
+  monthToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.sm,
+    backgroundColor: '#EFF6FF',
+  },
+  monthLabel: { fontSize: 13.5, fontWeight: '800', color: '#0F172A' },
+  ymPanel: { gap: 6 },
+  ymSubLabel: { fontSize: 11.5, fontWeight: '800', color: '#475569' },
+  yearScroll: { maxHeight: 160 },
+  ymGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  ymChip: {
+    width: '23%',
+    paddingVertical: 7,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+  },
+  ymChipActive: { backgroundColor: COLORS.charcoalDark, borderColor: COLORS.charcoalDark },
+  ymChipTxt: { fontSize: 12, fontWeight: '700', color: '#334155' },
+  ymChipTxtActive: { color: COLORS.brandYellow, fontWeight: '800' },
   weekRow: {
     flexDirection: 'row',
   },

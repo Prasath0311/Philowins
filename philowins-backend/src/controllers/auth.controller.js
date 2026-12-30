@@ -1,10 +1,12 @@
 const { authService } = require('../services/auth.service');
+const { adminService } = require('../services/admin.service');
 
 function createAuthController(service = authService) {
   return {
     registerCustomer: async (req, res, next) => {
       try {
         const data = await service.registerCustomer(req.body);
+        adminService.clearCache?.();
         res.status(201).json({ success: true, data });
       } catch (err) {
         next(err);
@@ -14,6 +16,7 @@ function createAuthController(service = authService) {
     verifyCustomerOtp: async (req, res, next) => {
       try {
         const data = await service.verifyCustomerOtp(req.body);
+        adminService.clearCache?.();
         res.status(200).json({ success: true, data });
       } catch (err) {
         next(err);
@@ -50,6 +53,7 @@ function createAuthController(service = authService) {
     registerSeller: async (req, res, next) => {
       try {
         const data = await service.registerSeller(req.body);
+        adminService.clearCache?.();
         res.status(201).json({ success: true, data });
       } catch (err) {
         next(err);
@@ -59,6 +63,7 @@ function createAuthController(service = authService) {
     verifySellerOtp: async (req, res, next) => {
       try {
         const data = await service.verifySellerOtp(req.body);
+        adminService.clearCache?.();
         res.status(200).json({ success: true, data });
       } catch (err) {
         next(err);

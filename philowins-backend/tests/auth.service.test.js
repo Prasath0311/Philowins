@@ -147,3 +147,174 @@ test('Admin login authenticates strictly from env config without DB calls and en
   assert.notEqual(httpLoginBad.status, 404);
   assert.ok([401, 503].includes(httpLoginBad.status));
 });
+
+test('Seller login connects BusinessRegistrationDetails and reports dynamic approval states', async () => {
+  const makeSvc = (regResult) =>
+    createAuthService({
+      repo: {
+        loginSellerWithSp: async () => 'SUCCESS',
+        getSellerProfileWithStatus: async () => ({
+          id: 7,
+          userName: 'Godwin',
+          email: 'vtmgodwin@gmail.com',
+          mobile: '8072937582',
+          activeStatus: 'ACTIVE',
+        }),
+      },
+      businessRegRepo: {
+        getBusinessRegistrationByEmail: async () => regResult,
+      },
+    });
+
+  const missingBiz = await makeSvc({ tableSupported: true, hasApprovalColumns: true, record: null }).loginSeller({
+    email: 'vtmgodwin@gmail.com',
+    password: 'secret',
+  });
+  assert.equal(missingBiz.user.approvalStatus, 'NOT_SUBMITTED');
+  assert.equal(missingBiz.user.hasBusinessDetails, false);
+  assert.equal(missingBiz.businessRegistration, null);
+
+  const pendingBiz = await makeSvc({
+    tableSupported: true,
+    hasApprovalColumns: true,
+    record: {
+      BusinessRegistrationID: 12,
+      BusinessName: 'Philowins',
+      BusinessType: 'LLP',
+      BusinessRegistrationAddress: '32/113 Middle St',
+      OfficeAddress: '32/113 Middle St',
+      BusinessRegistrationNumber: '123456',
+      GSTIN: '122345',
+      BusinessPAN: 'FBHPS2666P',
+      YearOfEstablishment: '11 November 2026',
+      BusinessCategory: 'Ecommerce',
+      AccountHolderName: 'Godwin Savarimuthu',
+      BankName: 'hdfc',
+      AccountNumber: '1234566464',
+      IFSCCode: 'HDFC0001234',
+      BranchName: 'Thiruvannamalai',
+      SellerEmail: 'vtmgodwin@gmail.com',
+      ApprovalStatus: 'Approved',
+      RejectionReason: null,
+      ReviewedDate: '2026-12-28T10:00:00Z',
+    },
+  }).loginSeller({
+    email: 'vtmgodwin@gmail.com',
+    password: 'secret',
+  });
+  assert.equal(pendingBiz.user.approvalStatus, 'Approved');
+  assert.equal(pendingBiz.user.hasBusinessDetails, true);
+  assert.equal(pendingBiz.businessRegistration.businessName, 'Philowins');
+  assert.equal(pendingBiz.businessRegistration.businessPAN, 'FBHPS2666P');
+});
+
+test('Seller service gates unapproved sellers and supports Business Registration submit & profile integration', async () => {
+  const { createSellerService } = require('../src/services/seller.service');
+  let storedRecord = {
+    BusinessRegistrationID: 5,
+    BusinessName: 'Philowins',
+    BusinessRegistrationAddress: 'Main St',
+    OfficeAddress: 'Main St',
+    BusinessType: 'LLP',
+    BusinessRegistrationNumber: 'REG99',
+    GSTIN: null,
+    BusinessPAN: 'ABCDE1234F',
+    YearOfEstablishment: '2024',
+    BusinessCategory: 'Ecommerce',
+    AccountHolderName: 'Godwin',
+    BankName: 'HDFC',
+    AccountNumber: '9876543210',
+    IFSCCode: 'HDFC0000123',
+    BranchName: 'Chennai',
+    SellerEmail: 'vtmgodwin@gmail.com',
+    ApprovalStatus: 'Rejected',
+    RejectionReason: 'Clearer PAN required',
+    ReviewedDate: '2026-12-28T09:00:00Z',
+  };
+
+  const svc = createSellerService({
+    sellerRepo: {
+      getSellerProfileDetails: async () => ({
+        id: 1,
+        Acc_CreatedDate: '2026-11-12',
+        UserName: 'Godwin',
+        Emailid: 'vtmgodwin@gmail.com',
+        Mobile: '8072937582',
+        ActiveStatus: 'ACTIVE',
+      }),
+      getBusinessRegistrationByEmail: async () => ({
+        tableSupported: true,
+        hasApprovalColumns: true,
+        record: storedRecord,
+      }),
+      insertBusinessRegistrationDetails: async (email, payload) => {
+        storedRecord = {
+          ...storedRecord,
+          BusinessRegistrationID: 6,
+          BusinessName: payload.businessName,
+          BusinessPAN: payload.businessPAN,
+          SellerEmail: email,
+          ApprovalStatus: 'Pending',
+          RejectionReason: null,
+          ReviewedDate: null,
+        };
+        return {
+          insertedId: 6,
+          latest: { tableSupported: true, hasApprovalColumns: true, record: storedRecord },
+        };
+      },
+      getSellerDashboardData: async () => ({
+        summary: { TotalSales: 100, TotalOrders: 1, DailySales: 0, DailyOrders: 0 },
+        rawProductCounts: { FemaleKidsCount: 0, MaleCount: 0, MaleKidsCount: 0, WomensCount: 0 },
+        electronicsTotalCount: 0,
+      }),
+    },
+  });
+
+  await assert.rejects(
+    svc.getDashboard('vtmgodwin@gmail.com'),
+    (err) => err.statusCode === 403 && err.code === 'SELLER_NOT_APPROVED'
+  );
+
+  const submitted = await svc.submitBusinessRegistration('vtmgodwin@gmail.com', {
+    businessName: 'Philowins Pvt Ltd',
+    businessRegistrationAddress: '32/113 Middle St, TN',
+    officeAddress: '32/113 Middle St, TN',
+    businessType: 'LLP',
+    businessRegistrationNumber: 'REG99',
+    gstin: null,
+    businessPAN: 'FBHPS2666P',
+    yearOfEstablishment: '2024',
+    businessCategory: 'Ecommerce',
+    accountHolderName: 'Godwin',
+    bankName: 'HDFC',
+    accountNumber: '9876543210',
+    ifscCode: 'HDFC0000123',
+    branchName: 'Chennai',
+  });
+  assert.equal(submitted.businessRegistrationId, 6);
+  assert.equal(submitted.approvalStatus, 'Pending');
+  assert.equal(submitted.user.approvalStatus, 'Pending');
+
+  // Approve and verify profile + dashboard unlock
+  storedRecord.ApprovalStatus = 'Approved';
+  const dash = await svc.getDashboard('vtmgodwin@gmail.com');
+  assert.equal(dash.kpis.totalSales, 100);
+
+  const profile = await svc.getProfile('vtmgodwin@gmail.com');
+  assert.equal(profile.extendedProfileSupported, true);
+  assert.equal(profile.approvalStatus, 'Approved');
+  assert.equal(profile.businessRegistration.businessName, 'Philowins Pvt Ltd');
+
+  const sellerToken = signAuthToken({
+    role: 'seller',
+    email: 'vtmgodwin@gmail.com',
+    mobile: '8072937582',
+  });
+  const invalidPost = await request(app)
+    .post('/api/v1/seller/business-registration')
+    .set('Authorization', `Bearer ${sellerToken}`)
+    .send({});
+  assert.equal(invalidPost.status, 400);
+  assert.equal(invalidPost.body.error.code, 'VALIDATION_ERROR');
+});

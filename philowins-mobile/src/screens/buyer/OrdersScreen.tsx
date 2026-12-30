@@ -25,8 +25,9 @@ import {
   StatusChip,
   Timeline,
 } from '../../ui';
+import { showAlert } from '../../utils/alert';
 import { formatInr } from '../../utils/currency';
-import { buildOrderTimeline } from '../../utils/orderTimeline';
+import { buildOrderTimeline, isOrderDelivered } from '../../utils/orderTimeline';
 
 function formatOrderDate(raw?: string | null): string {
   if (!raw) return '';
@@ -44,7 +45,7 @@ const ORDERS_PAGE_SIZE = 20;
 
 const ORDER_FILTERS: Array<{ id: CustomerOrderStatusFilter; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'paid', label: 'Paid' },
+  { id: 'paid', label: 'Confirmed (Paid / COD)' },
   { id: 'pending', label: 'Pending' },
   { id: 'packed', label: 'Packed' },
   { id: 'not_packed', label: 'Not Packed' },
@@ -144,6 +145,13 @@ export const OrdersScreen: React.FC<{
       }
     }, [user, statusFilter, appliedSearch, loadOrders])
   );
+
+  const handleReorderPress = useCallback((item: OrderLineItem) => {
+    showAlert(
+      'Reorder',
+      `Reorder for "${item.productTitle || item.categoryId || 'Product'}" (Order #${item.orderId}) will connect via the Delivery API once integrated.`
+    );
+  }, []);
 
   if (!user || user.role !== 'customer') {
     return (
@@ -329,15 +337,29 @@ export const OrdersScreen: React.FC<{
                       </Text>
                     </View>
 
-                    {item.categoryId ? (
-                      <PressableScale
-                        onPress={() => onPressProduct(item.categoryId)}
-                        haptic="light"
-                        style={styles.viewProductBtn}
-                      >
-                        <Text style={styles.viewProductText}>View product</Text>
-                      </PressableScale>
-                    ) : null}
+                    <View style={styles.cardActionsRow}>
+                      {!isOrderDelivered(item) ? (
+                        <PressableScale
+                          onPress={() => handleReorderPress(item)}
+                          haptic="light"
+                          style={styles.reorderBtn}
+                          accessibilityLabel={`Reorder ${item.productTitle || 'product'}`}
+                        >
+                          <Ionicons name="repeat-outline" size={15} color={COLORS.navyDark} />
+                          <Text style={styles.reorderBtnText}>Reorder</Text>
+                        </PressableScale>
+                      ) : null}
+
+                      {item.categoryId ? (
+                        <PressableScale
+                          onPress={() => onPressProduct(item.categoryId)}
+                          haptic="light"
+                          style={styles.viewProductBtn}
+                        >
+                          <Text style={styles.viewProductText}>View product</Text>
+                        </PressableScale>
+                      ) : null}
+                    </View>
                   </View>
 
                   {isExpanded ? (
@@ -493,6 +515,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: 10,
   },
   trackHint: {
@@ -506,8 +529,31 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.navyPill,
   },
+  cardActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  reorderBtn: {
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.amberAccent,
+    borderWidth: 1,
+    borderColor: '#D97706',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  reorderBtnText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: COLORS.navyDark,
+  },
   viewProductBtn: {
-    minHeight: 44,
+    minHeight: 40,
     paddingHorizontal: 14,
     borderRadius: RADIUS.pill,
     backgroundColor: COLORS.surfaceMuted,

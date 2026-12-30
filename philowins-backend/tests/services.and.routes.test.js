@@ -1021,3 +1021,269 @@ test('Products service prewarms slot-1 images in a single batch and coalesces co
   assert.equal(img1.mimeType, 'image/png');
   assert.equal(img2.mimeType, 'image/png');
 });
+
+test('Seller profile photo service supports upload, binary retrieval, removal, and URL resolution even before KYC approval', async () => {
+  const TINY_PNG = Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+    'hex'
+  );
+  let storedPhoto = null;
+  const sellerSvc = createSellerService({
+    sellerRepo: {
+      getSellerProfileDetails: async (email) => ({
+        id: 4,
+        UserName: 'Godwin',
+        Emailid: email,
+        Mobile: '8072937582',
+        Acc_CreatedDate: '2026-11-12',
+        ActiveStatus: 'ACTIVE',
+      }),
+      getBusinessRegistrationByEmail: async () => ({
+        tableSupported: true,
+        hasApprovalColumns: true,
+        record: { BusinessRegistrationID: 1, ApprovalStatus: 'Pending', SellerEmail: 'vtmgodwin@gmail.com' },
+      }),
+      getSellerProfilePhotoMetaByEmail: async () => ({
+        tableSupported: true,
+        record: storedPhoto
+          ? {
+              SellerEmail: storedPhoto.SellerEmail,
+              ContentType: storedPhoto.ContentType,
+              FileName: storedPhoto.FileName,
+              UpdatedOn: storedPhoto.UpdatedOn,
+              ByteSize: storedPhoto.PhotoData.length,
+            }
+          : null,
+      }),
+      upsertSellerProfilePhoto: async (email, { photoBuffer, contentType, fileName }) => {
+        storedPhoto = {
+          SellerEmail: email,
+          PhotoData: photoBuffer,
+          ContentType: contentType,
+          FileName: fileName,
+          UpdatedOn: new Date('2026-12-28T15:00:00.000Z'),
+        };
+        return {
+          tableSupported: true,
+          record: {
+            SellerEmail: email,
+            ContentType: contentType,
+            FileName: fileName,
+            UpdatedOn: storedPhoto.UpdatedOn,
+            ByteSize: photoBuffer.length,
+          },
+        };
+      },
+      getSellerProfilePhotoBinaryBySellerId: async (id) =>
+        Number(id) === 4 && storedPhoto ? { SellerId: 4, ...storedPhoto } : null,
+      deleteSellerProfilePhoto: async () => {
+        const had = Boolean(storedPhoto);
+        storedPhoto = null;
+        return { tableSupported: true, removed: had };
+      },
+    },
+  });
+
+  await assert.rejects(
+    () =>
+      sellerSvc.uploadProfilePhoto('vtmgodwin@gmail.com', {
+        buffer: Buffer.from('not-an-image'),
+        mimetype: 'image/png',
+        originalname: 'bad.png',
+      }),
+    (err) => err.code === 'INVALID_IMAGE_TYPE'
+  );
+
+  const uploaded = await sellerSvc.uploadProfilePhoto('vtmgodwin@gmail.com', {
+    buffer: TINY_PNG,
+    mimetype: 'image/png',
+    originalname: 'C:\\fakepath\\avatar.png',
+  });
+  assert.equal(uploaded.hasProfilePhoto, true);
+  assert.equal(uploaded.profilePhotoFileName, 'avatar.png');
+  assert.equal(uploaded.profilePhotoContentType, 'image/png');
+  assert.match(uploaded.profilePhotoUrl, /^\/api\/v1\/seller\/profile-photo\/4\?v=/);
+
+  const resolvedDeep = resolveMediaUrlsDeep(
+    { seller: { profilePhotoUrl: uploaded.profilePhotoUrl } },
+    'https://philowins.onrender.com'
+  );
+  assert.equal(
+    resolvedDeep.seller.profilePhotoUrl,
+    `https://philowins.onrender.com${uploaded.profilePhotoUrl}`
+  );
+
+  const profileRes = await sellerSvc.getProfile('vtmgodwin@gmail.com');
+  assert.equal(profileRes.hasProfilePhoto, true);
+  assert.equal(profileRes.profilePhotoUrl, uploaded.profilePhotoUrl);
+
+  const binRes = await sellerSvc.getProfilePhotoBinary(4);
+  assert.equal(binRes.mimeType, 'image/png');
+  assert.equal(Buffer.compare(binRes.buffer, TINY_PNG), 0);
+
+  const delRes = await sellerSvc.removeProfilePhoto('vtmgodwin@gmail.com');
+  assert.equal(delRes.removed, true);
+  assert.equal(delRes.hasProfilePhoto, false);
+  assert.equal(delRes.profilePhotoUrl, null);
+
+  // Verify HTTP routing precedence: public /profile-photo/:sellerId validates params before auth,
+  // while /profile/photo enforces seller JWT auth.
+  const badPhotoParam = await request(app).get('/api/v1/seller/profile-photo/abc');
+  assert.equal(badPhotoParam.status, 400);
+  const unauthPhotoMeta = await request(app).get('/api/v1/seller/profile/photo');
+  assert.equal(unauthPhotoMeta.status, 401);
+  const unauthPhotoPut = await request(app).put('/api/v1/seller/profile/photo');
+  assert.equal(unauthPhotoPut.status, 401);
+
+  const { normalizeOrderRow } = require('../src/services/orders.service');
+  const codOrder = normalizeOrderRow({
+    Id: 1,
+    OrderId: 'ORD_COD',
+    PaymentMode: 'cash',
+    PaymentStatus: 'PAID',
+    Amount: 299,
+    TotalAmount: 299,
+  });
+  const upiOrder = normalizeOrderRow({
+    Id: 2,
+    OrderId: 'ORD_UPI',
+    PaymentMode: 'UPI',
+    PaymentStatus: 'PAID',
+    Amount: 499,
+    TotalAmount: 499,
+  });
+  assert.equal(codOrder.paymentDisplayStatus, 'COD');
+  assert.equal(upiOrder.paymentDisplayStatus, 'PAID');
+});
+
+test('Seller product approval lifecycle holds new listings Pending, blocks self-activation, and supports edit resubmission', async () => {
+  let storedProduct = null;
+  let storedApproval = null;
+
+  const sellerSvc = createSellerService({
+    prodService: {
+      prewarmSlotOneImages: () => {},
+      invalidateHomeCache: () => {},
+      invalidateProductImageCache: () => {},
+    },
+    sellerRepo: {
+      isProductApprovalTableSupported: async () => true,
+      getProductApprovalByCategoryId: async (cid) => ({
+        tableSupported: true,
+        record: storedApproval && storedApproval.CategoryID === cid ? storedApproval : null,
+      }),
+      getProductApprovalsByOwner: async () => ({
+        tableSupported: true,
+        byCategoryId: storedApproval ? new Map([[storedApproval.CategoryID, storedApproval]]) : new Map(),
+      }),
+      createElectronicsProduct: async (_email, payload) => {
+        storedProduct = {
+          CategoryID: 'EPID0050',
+          CategotyType: payload.categoryType || 'Electronics',
+          ProductName: payload.productName,
+          BrandName: payload.brandName || '',
+          MRPPrice: String(payload.mrpPrice),
+          FinalPrice: String(payload.finalPrice),
+          Discount: String(payload.discount || 0),
+          TotalStock: String(payload.totalStock || 10),
+          IsActive: payload.isActive,
+          OwnerEmailID: 'seller@example.com',
+        };
+        return 'EPID0050';
+      },
+      upsertProductApprovalSubmission: async ({ categoryId, segment, sellerEmail, submissionType }) => {
+        storedApproval = {
+          ProductApprovalID: 1,
+          CategoryID: categoryId,
+          ProductSegment: segment,
+          SellerEmail: sellerEmail,
+          ApprovalStatus: 'Pending',
+          SubmissionType: submissionType,
+          RejectionReason: null,
+          SubmittedDate: '2026-12-28T11:00:00Z',
+          ReviewedBy: null,
+          ReviewedDate: null,
+        };
+        return { tableSupported: true, record: storedApproval };
+      },
+      listSellerProductsPaged: async (_email, cfg) => {
+        if (cfg.segment === 'electronics' && storedProduct) {
+          return { totalRecords: 1, rows: [storedProduct] };
+        }
+        return { totalRecords: 0, rows: [] };
+      },
+      getSellerProductDetailRaw: async (_cfg, _email, cid) =>
+        storedProduct && storedProduct.CategoryID === cid ? storedProduct : null,
+      updateElectronicsProduct: async (_email, _cid, patch) => {
+        if (!storedProduct) return 0;
+        if (patch.productName) storedProduct.ProductName = patch.productName;
+        if (patch.isActive) storedProduct.IsActive = patch.isActive;
+        return 1;
+      },
+      setSellerProductActive: async (_cfg, _email, cid, nextActive) => {
+        if (!storedProduct || storedProduct.CategoryID !== cid) return 0;
+        storedProduct.IsActive = nextActive;
+        return 1;
+      },
+      deleteSellerProduct: async (_cfg, _email, cid) =>
+        storedProduct && storedProduct.CategoryID === cid ? ((storedProduct = null), { deleted: true, mode: 'removed' }) : null,
+      deleteProductApprovalByCategoryId: async (cid) => {
+        if (storedApproval?.CategoryID === cid) storedApproval = null;
+        return { tableSupported: true, rowsAffected: 1 };
+      },
+    },
+  });
+
+  // Seller creates product even if payload asks isActive='Yes' -> backend forces 'No' + Pending
+  const created = await sellerSvc.createProduct('seller@example.com', {
+    segment: 'electronics',
+    categoryType: 'Audio',
+    productName: 'Studio Wireless Speaker',
+    mrpPrice: 2499,
+    finalPrice: 1799,
+    isAvailable: 'Yes',
+    isActive: 'Yes',
+  });
+  assert.equal(created.categoryId, 'EPID0050');
+  assert.equal(created.approvalStatus, 'Pending');
+  assert.equal(created.isActive, 'No');
+  assert.equal(storedProduct.IsActive, 'No');
+
+  // Seller listing with approvalStatus='pending' surfaces Pending items even when IsActive='No'
+  const pendingRes = await sellerSvc.listProducts('seller@example.com', {
+    segment: 'all',
+    status: 'active',
+    approvalStatus: 'pending',
+    pageIndex: 1,
+    pageSize: 20,
+  });
+  assert.equal(pendingRes.totalRecords, 1);
+  assert.equal(pendingRes.approvalSummary.pending, 1);
+  assert.equal(pendingRes.items[0].approvalStatus, 'Pending');
+
+  // Seller cannot self-activate while Pending
+  await assert.rejects(
+    sellerSvc.toggleProductStatus('seller@example.com', 'EPID0050', 'Yes'),
+    (err) => err.statusCode === 403 && err.code === 'PRODUCT_NOT_APPROVED'
+  );
+
+  // Admin rejects -> Seller updates & resubmits -> back to Pending ('Resubmitted')
+  storedApproval = {
+    ...storedApproval,
+    ApprovalStatus: 'Rejected',
+    RejectionReason: 'Please specify battery capacity',
+    ReviewedBy: 'admin@philowins.local',
+  };
+  const updated = await sellerSvc.updateProduct('seller@example.com', 'EPID0050', {
+    productName: 'Studio Wireless Speaker 20W',
+  });
+  assert.equal(updated.approvalStatus, 'Pending');
+  assert.equal(updated.submissionType, 'Resubmitted');
+  assert.equal(updated.rejectionReason, null);
+  assert.equal(updated.isActive, 'No');
+
+  // Deleting removes orphaned approval record cleanly
+  const del = await sellerSvc.deleteProduct('seller@example.com', 'EPID0050');
+  assert.equal(del.deleted, true);
+  assert.equal(storedApproval, null);
+});

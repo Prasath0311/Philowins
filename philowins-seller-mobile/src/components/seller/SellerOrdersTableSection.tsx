@@ -120,6 +120,41 @@ function isRowPacked(item: OrderLineItem): boolean {
   return String(item.packingStatus || '').trim().toLowerCase() === 'packed';
 }
 
+function isCodMode(paymentMode?: string | null): boolean {
+  const m = String(paymentMode || '').trim().toLowerCase();
+  return m === 'cash' || m === 'cod' || m === 'cash on delivery' || m === 'cashondelivery';
+}
+
+function formatModeText(paymentMode?: string | null): string {
+  if (!paymentMode) return '';
+  if (isCodMode(paymentMode)) return 'COD';
+  return paymentMode;
+}
+
+function formatPaymentBadge(item: OrderLineItem, isConfirm: boolean): { text: string; isCod: boolean } {
+  if (item.paymentDisplayStatus) {
+    return {
+      text: item.paymentDisplayStatus,
+      isCod: isCodMode(item.paymentMode) || item.paymentDisplayStatus.toUpperCase().startsWith('COD'),
+    };
+  }
+  const raw = String(item.paymentStatus || '').trim();
+  const upper = raw.toUpperCase();
+  if (isCodMode(item.paymentMode)) {
+    if (!raw || upper === 'PAID' || upper === 'CONFIRMED' || upper === 'SUCCESS') {
+      return { text: 'COD', isCod: true };
+    }
+    if (upper === 'PENDING') {
+      return { text: 'COD PENDING', isCod: true };
+    }
+    return { text: raw, isCod: true };
+  }
+  return {
+    text: raw || (isConfirm ? 'PAID' : 'PENDING'),
+    isCod: false,
+  };
+}
+
 function formatDeliveryAddress(item: OrderLineItem): string {
   return [
     item.deliveryAddress?.houseNo,
@@ -215,7 +250,7 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
           { id: 'confirmed', label: 'All Confirmed' },
           { id: 'not_packed', label: 'Need Packing' },
           { id: 'packed', label: 'Packed' },
-          { id: 'all_paid', label: 'Paid Details' },
+          { id: 'all_paid', label: 'All Order Details' },
         ],
       });
     }
@@ -323,9 +358,9 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
       case 'totalAmount':
         return formatMoney2(item.totalAmount);
       case 'paymentMode':
-        return item.paymentMode || '';
+        return formatModeText(item.paymentMode);
       case 'paymentStatus':
-        return item.paymentStatus || '';
+        return formatPaymentBadge(item, isConfirm).text;
       case 'message':
         return item.message || '';
       case 'ownerEmail':
@@ -444,7 +479,7 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
                   ? 'Need Packing'
                   : confirmSubFilter === 'packed'
                     ? 'Packed'
-                    : 'Paid Details'}
+                    : 'All Order Details'}
               </Text>
               <Ionicons name="close-circle" size={14} color="#1D4ED8" />
             </TouchableOpacity>
@@ -458,7 +493,7 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
           ) : null}
           {paymentMode !== 'all' && onChangePaymentMode ? (
             <TouchableOpacity onPress={() => onChangePaymentMode('all')} style={styles.filterTag}>
-              <Text style={styles.filterTagTxt}>Pay: {paymentMode}</Text>
+              <Text style={styles.filterTagTxt}>Pay: {formatModeText(paymentMode) || paymentMode}</Text>
               <Ionicons name="close-circle" size={14} color="#1D4ED8" />
             </TouchableOpacity>
           ) : null}
@@ -680,21 +715,30 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
                             );
                           }
                           if (col.key === 'paymentStatus') {
+                            const badge = formatPaymentBadge(item, isConfirm);
                             return (
                               <View key={col.key} style={[styles.tableCell, { width: col.width }]}>
                                 <View
                                   style={[
                                     styles.statusPill,
-                                    isConfirm ? styles.paidPill : styles.pendingPill,
+                                    badge.isCod
+                                      ? styles.codPill
+                                      : isConfirm
+                                        ? styles.paidPill
+                                        : styles.pendingPill,
                                   ]}
                                 >
                                   <Text
                                     style={[
                                       styles.statusPillTxt,
-                                      isConfirm ? styles.paidPillTxt : styles.pendingPillTxt,
+                                      badge.isCod
+                                        ? styles.codPillTxt
+                                        : isConfirm
+                                          ? styles.paidPillTxt
+                                          : styles.pendingPillTxt,
                                     ]}
                                   >
-                                    {item.paymentStatus || (isConfirm ? 'PAID' : 'PENDING')}
+                                    {badge.text}
                                   </Text>
                                 </View>
                               </View>
@@ -818,21 +862,34 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
                       </View>
 
                       <View style={styles.cardBadgesRight}>
-                        <View
-                          style={[
-                            styles.statusPill,
-                            isConfirm ? styles.paidPill : styles.pendingPill,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.statusPillTxt,
-                              isConfirm ? styles.paidPillTxt : styles.pendingPillTxt,
-                            ]}
-                          >
-                            {item.paymentStatus || (isConfirm ? 'PAID' : 'PENDING')}
-                          </Text>
-                        </View>
+                        {(() => {
+                          const badge = formatPaymentBadge(item, isConfirm);
+                          return (
+                            <View
+                              style={[
+                                styles.statusPill,
+                                badge.isCod
+                                  ? styles.codPill
+                                  : isConfirm
+                                    ? styles.paidPill
+                                    : styles.pendingPill,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.statusPillTxt,
+                                  badge.isCod
+                                    ? styles.codPillTxt
+                                    : isConfirm
+                                      ? styles.paidPillTxt
+                                      : styles.pendingPillTxt,
+                                ]}
+                              >
+                                {badge.text}
+                              </Text>
+                            </View>
+                          );
+                        })()}
                         {isConfirm ? (
                           <View
                             style={[
@@ -880,7 +937,7 @@ export const SellerOrdersTableSection: React.FC<SellerOrdersTableSectionProps> =
                         </View>
                         {item.paymentMode ? (
                           <Text style={styles.payModeTxt}>
-                            Mode: {item.paymentMode}
+                            Mode: {formatModeText(item.paymentMode)}
                             {item.message ? ` · ${item.message}` : ''}
                           </Text>
                         ) : null}
@@ -1228,6 +1285,8 @@ const styles = StyleSheet.create({
   statusPillTxt: { fontSize: 11, fontWeight: '800' },
   paidPill: { backgroundColor: '#DCFCE7' },
   paidPillTxt: { color: '#166534' },
+  codPill: { backgroundColor: '#E0F2FE' },
+  codPillTxt: { color: '#0369A1' },
   pendingPill: { backgroundColor: '#FEE2E2' },
   pendingPillTxt: { color: '#991B1B' },
   packedPill: { backgroundColor: '#DBEAFE' },

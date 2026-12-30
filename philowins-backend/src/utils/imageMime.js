@@ -39,9 +39,19 @@ function buildProductImageUrls(baseUrl, categoryId, slots = [1]) {
   return slots.map((slot) => `${baseUrl}${buildProductImagePath(categoryId, slot)}`);
 }
 
+function buildSellerProfilePhotoPath(sellerId, updatedOn) {
+  const numericId = Number(sellerId);
+  if (!Number.isFinite(numericId) || numericId <= 0) return null;
+  const base = `/api/v1/seller/profile-photo/${numericId}`;
+  if (!updatedOn) return base;
+  const ts = updatedOn instanceof Date ? updatedOn.getTime() : Date.parse(String(updatedOn));
+  return Number.isFinite(ts) && ts > 0 ? `${base}?v=${ts}` : base;
+}
+
 module.exports = {
   detectImageMime,
   stripDataUriToBuffer,
   buildProductImagePath,
   buildProductImageUrls,
+  buildSellerProfilePhotoPath,
 };

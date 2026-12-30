@@ -177,6 +177,7 @@ export interface OrderLineItem {
   amount: number;
   paymentMode: string;
   paymentStatus: string;
+  paymentDisplayStatus?: string;
   message: string;
   totalDeliveryCharges: number;
   totalAmount: number;

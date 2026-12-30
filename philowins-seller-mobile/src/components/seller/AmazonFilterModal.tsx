@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -58,9 +58,12 @@ export const AmazonFilterModal: React.FC<AmazonFilterModalProps> = ({
   onClose,
 }) => {
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const wasVisibleRef = useRef(false);
 
   useEffect(() => {
-    if (!visible) return;
+    const justOpened = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!justOpened) return;
     const init: Record<string, string> = {};
     for (const sec of sections) {
       init[sec.key] = sec.value;

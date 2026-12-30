@@ -98,6 +98,23 @@ const APPAREL_SELLER_COLUMNS = `
   p.TotalStock
 `;
 
+const APPAREL_STOCK_EXPR_P = `COALESCE(
+  TRY_CONVERT(INT, p.TotalStock),
+  ISNULL(TRY_CONVERT(INT, p.StockQuantityForXSMALL), 0) +
+  ISNULL(TRY_CONVERT(INT, p.StockQuantityForSMALL), 0) +
+  ISNULL(TRY_CONVERT(INT, p.StockQuantityForMEDIUM), 0) +
+  ISNULL(TRY_CONVERT(INT, p.StockQuantityForLARGE), 0) +
+  ISNULL(TRY_CONVERT(INT, p.StockQuantityForXTRALARGE), 0) +
+  ISNULL(TRY_CONVERT(INT, p.StockQuantityFor2EXTRALARGE), 0) +
+  ISNULL(TRY_CONVERT(INT, p.StockQuantityFor3EXTRALARGE), 0) +
+  ISNULL(TRY_CONVERT(INT, p.StockQuantityFor4EXTRALARGE), 0)
+)`;
+
+const parseSqlDateExpr = (colExpr) => `COALESCE(
+  TRY_CONVERT(date, ${colExpr}),
+  TRY_CONVERT(date, REPLACE(REPLACE(LTRIM(RTRIM(ISNULL(${colExpr}, ''))), 'AM', ' AM'), 'PM', ' PM'))
+)`;
+
 const ELECTRONICS_SELLER_COLUMNS = `
   Id, CreatedDate, CategoryID, CategotyType, ProductName, BrandName, Color, ModelNumber,
   ModelName, BoxContents, AgeRange, Country, NumberofItems, GlobalTradeIdentificationNumber,
@@ -162,7 +179,7 @@ async function listSellerProductsPaged(
           (@Status = 'inactive' AND ISNULL(p.IsActive, '') NOT IN ('Yes', 'DELETED')) OR
           (@Status = 'all' AND ISNULL(p.IsActive, '') <> 'DELETED')
         )
-        AND (@TargetDateStr IS NULL OR TRY_CONVERT(date, p.CreatedDate) = CONVERT(date, @TargetDateStr, 23))
+        AND (@TargetDateStr IS NULL OR ${parseSqlDateExpr('p.CreatedDate')} = CONVERT(date, @TargetDateStr, 23))
         AND (@CategoryPattern IS NULL OR ISNULL(p.CategotyType, '') LIKE @CategoryPattern OR ISNULL(p.ProductList, '') LIKE @CategoryPattern)
         AND (@BrandPattern IS NULL OR ISNULL(p.BrandName, '') LIKE @BrandPattern)
         AND (@StockStatus = 'all'
@@ -241,13 +258,13 @@ async function listSellerProductsPaged(
         (@Status = 'inactive' AND ISNULL(p.IsActive, '') NOT IN ('Yes', 'DELETED')) OR
         (@Status = 'all' AND ISNULL(p.IsActive, '') <> 'DELETED')
       )
-      AND (@TargetDateStr IS NULL OR TRY_CONVERT(date, p.DateAdded) = CONVERT(date, @TargetDateStr, 23))
+      AND (@TargetDateStr IS NULL OR ${parseSqlDateExpr('p.DateAdded')} = CONVERT(date, @TargetDateStr, 23))
       AND (@CategoryPattern IS NULL OR ISNULL(p.CategoryName, '') LIKE @CategoryPattern)
       AND (@BrandPattern IS NULL OR ISNULL(p.BrandName, '') LIKE @BrandPattern)
       AND (@StockStatus = 'all'
-        OR (@StockStatus = 'in_stock' AND ISNULL(p.TotalStock, 0) > 0)
-        OR (@StockStatus = 'low_stock' AND ISNULL(p.TotalStock, 0) BETWEEN 1 AND 5)
-        OR (@StockStatus = 'out_of_stock' AND ISNULL(p.TotalStock, 0) <= 0))
+        OR (@StockStatus = 'in_stock' AND ${APPAREL_STOCK_EXPR_P} > 0)
+        OR (@StockStatus = 'low_stock' AND ${APPAREL_STOCK_EXPR_P} BETWEEN 1 AND 5)
+        OR (@StockStatus = 'out_of_stock' AND ${APPAREL_STOCK_EXPR_P} <= 0))
       AND (@MinPrice IS NULL OR ISNULL(TRY_CONVERT(DECIMAL(18, 2), p.FinalPrice), 0) >= @MinPrice)
       AND (@MaxPrice IS NULL OR ISNULL(TRY_CONVERT(DECIMAL(18, 2), p.FinalPrice), 0) <= @MaxPrice)
       AND (@SearchPattern IS NULL OR (
@@ -263,14 +280,14 @@ async function listSellerProductsPaged(
   `;
 
   const res = await req.query(
-    `SELECT ${APPAREL_SELLER_COLUMNS}, COUNT_BIG(1) OVER() AS TotalCount
+    `SELECT ${APPAREL_SELLER_COLUMNS}, ${APPAREL_STOCK_EXPR_P} AS ComputedTotalStock, COUNT_BIG(1) OVER() AS TotalCount
      FROM dbo.[${segmentCfg.productTable}] p WITH (NOLOCK)
      ${whereSql}
      ORDER BY
        CASE WHEN @SortBy = 'price_asc' THEN ISNULL(TRY_CONVERT(DECIMAL(18, 2), p.FinalPrice), 0) END ASC,
        CASE WHEN @SortBy = 'price_desc' THEN ISNULL(TRY_CONVERT(DECIMAL(18, 2), p.FinalPrice), 0) END DESC,
-       CASE WHEN @SortBy = 'stock_asc' THEN ISNULL(p.TotalStock, 0) END ASC,
-       CASE WHEN @SortBy = 'stock_desc' THEN ISNULL(p.TotalStock, 0) END DESC,
+       CASE WHEN @SortBy = 'stock_asc' THEN ${APPAREL_STOCK_EXPR_P} END ASC,
+       CASE WHEN @SortBy = 'stock_desc' THEN ${APPAREL_STOCK_EXPR_P} END DESC,
        CASE WHEN @SortBy = 'name_asc' THEN p.ProductName END ASC,
        CASE WHEN @SortBy = 'oldest' THEN p.ProductID END ASC,
        p.ProductID DESC, p.CategoryID DESC
@@ -331,13 +348,13 @@ async function listAllMainProductsPaged(
         (@Status = 'inactive' AND ISNULL(p.IsActive, '') NOT IN ('Yes', 'DELETED')) OR
         (@Status = 'all' AND ISNULL(p.IsActive, '') <> 'DELETED')
       )
-      AND (@TargetDateStr IS NULL OR TRY_CONVERT(date, p.DateAdded) = CONVERT(date, @TargetDateStr, 23))
+      AND (@TargetDateStr IS NULL OR ${parseSqlDateExpr('p.DateAdded')} = CONVERT(date, @TargetDateStr, 23))
       AND (@CategoryPattern IS NULL OR ISNULL(p.CategoryName, '') LIKE @CategoryPattern)
       AND (@BrandPattern IS NULL OR ISNULL(p.BrandName, '') LIKE @BrandPattern)
       AND (@StockStatus = 'all'
-        OR (@StockStatus = 'in_stock' AND ISNULL(p.TotalStock, 0) > 0)
-        OR (@StockStatus = 'low_stock' AND ISNULL(p.TotalStock, 0) BETWEEN 1 AND 5)
-        OR (@StockStatus = 'out_of_stock' AND ISNULL(p.TotalStock, 0) <= 0))
+        OR (@StockStatus = 'in_stock' AND ${APPAREL_STOCK_EXPR_P} > 0)
+        OR (@StockStatus = 'low_stock' AND ${APPAREL_STOCK_EXPR_P} BETWEEN 1 AND 5)
+        OR (@StockStatus = 'out_of_stock' AND ${APPAREL_STOCK_EXPR_P} <= 0))
       AND (@MinPrice IS NULL OR ISNULL(TRY_CONVERT(DECIMAL(18, 2), p.FinalPrice), 0) >= @MinPrice)
       AND (@MaxPrice IS NULL OR ISNULL(TRY_CONVERT(DECIMAL(18, 2), p.FinalPrice), 0) <= @MaxPrice)
       AND (@SearchPattern IS NULL OR (
@@ -368,13 +385,13 @@ async function listAllMainProductsPaged(
 
   const res = await req.query(
     `WITH MainUnion AS (
-       SELECT 'womens' AS SegKey, ${APPAREL_SELLER_COLUMNS} FROM dbo.InsertProductListforWoMens p WITH (NOLOCK) ${perTableWhere}
+       SELECT 'womens' AS SegKey, ${APPAREL_SELLER_COLUMNS}, ${APPAREL_STOCK_EXPR_P} AS ComputedTotalStock FROM dbo.InsertProductListforWoMens p WITH (NOLOCK) ${perTableWhere}
        UNION ALL
-       SELECT 'mens' AS SegKey, ${APPAREL_SELLER_COLUMNS} FROM dbo.InsertProductListforMens p WITH (NOLOCK) ${perTableWhere}
+       SELECT 'mens' AS SegKey, ${APPAREL_SELLER_COLUMNS}, ${APPAREL_STOCK_EXPR_P} AS ComputedTotalStock FROM dbo.InsertProductListforMens p WITH (NOLOCK) ${perTableWhere}
        UNION ALL
-       SELECT 'girls' AS SegKey, ${APPAREL_SELLER_COLUMNS} FROM dbo.InsertProductListforFemaleKids p WITH (NOLOCK) ${perTableWhere}
+       SELECT 'girls' AS SegKey, ${APPAREL_SELLER_COLUMNS}, ${APPAREL_STOCK_EXPR_P} AS ComputedTotalStock FROM dbo.InsertProductListforFemaleKids p WITH (NOLOCK) ${perTableWhere}
        UNION ALL
-       SELECT 'boys' AS SegKey, ${APPAREL_SELLER_COLUMNS} FROM dbo.InsertProductListforMalesKids p WITH (NOLOCK) ${perTableWhere}
+       SELECT 'boys' AS SegKey, ${APPAREL_SELLER_COLUMNS}, ${APPAREL_STOCK_EXPR_P} AS ComputedTotalStock FROM dbo.InsertProductListforMalesKids p WITH (NOLOCK) ${perTableWhere}
      )
      SELECT *,
        SUM(CASE WHEN SegKey = 'womens' THEN 1 ELSE 0 END) OVER() AS womensCount,
@@ -385,8 +402,8 @@ async function listAllMainProductsPaged(
      ORDER BY
        CASE WHEN @SortBy = 'price_asc' THEN ISNULL(TRY_CONVERT(DECIMAL(18, 2), FinalPrice), 0) END ASC,
        CASE WHEN @SortBy = 'price_desc' THEN ISNULL(TRY_CONVERT(DECIMAL(18, 2), FinalPrice), 0) END DESC,
-       CASE WHEN @SortBy = 'stock_asc' THEN ISNULL(TotalStock, 0) END ASC,
-       CASE WHEN @SortBy = 'stock_desc' THEN ISNULL(TotalStock, 0) END DESC,
+       CASE WHEN @SortBy = 'stock_asc' THEN ComputedTotalStock END ASC,
+       CASE WHEN @SortBy = 'stock_desc' THEN ComputedTotalStock END DESC,
        CASE WHEN @SortBy = 'name_asc' THEN ProductName END ASC,
        CASE WHEN @SortBy = 'oldest' THEN TRY_CONVERT(DATETIME2, DateAdded) END ASC,
        TRY_CONVERT(DATETIME2, DateAdded) DESC,
@@ -936,7 +953,194 @@ async function deleteSellerProduct(segmentCfg, ownerEmail, categoryId) {
       );
   }
 
-  return { deleted: true, mode: 'removed' };
+    return { deleted: true, mode: 'removed' };
+}
+
+async function isProductApprovalTableSupported() {
+  const pool = await ensureConnected('main');
+  try {
+    await pool.request().query('SELECT TOP 0 ProductApprovalID FROM dbo.ProductApprovals WITH (NOLOCK);');
+    return true;
+  } catch (err) {
+    if (err?.number === 208) return false;
+    throw err;
+  }
+}
+
+async function getProductApprovalByCategoryId(categoryId) {
+  const pool = await ensureConnected('main');
+  const cleanId = String(categoryId || '').trim().slice(0, 100);
+  if (!cleanId) return { tableSupported: true, record: null };
+  try {
+    const res = await pool
+      .request()
+      .input('CategoryID', sql.VarChar(100), cleanId)
+      .query(
+        `SELECT TOP 1
+           ProductApprovalID, CategoryID, ProductSegment, SellerEmail,
+           ApprovalStatus, SubmissionType, RejectionReason,
+           SubmittedDate, ReviewedBy, ReviewedDate
+         FROM dbo.ProductApprovals WITH (NOLOCK)
+         WHERE UPPER(LTRIM(RTRIM(CategoryID))) = UPPER(LTRIM(RTRIM(@CategoryID)));`
+      );
+    return { tableSupported: true, record: res.recordset?.[0] || null };
+  } catch (err) {
+    if (err?.number === 208) return { tableSupported: false, record: null };
+    throw err;
+  }
+}
+
+async function getProductApprovalsByCategoryIds(categoryIds = []) {
+  const cleanIds = Array.from(
+    new Set(
+      (categoryIds || [])
+        .map((id) => String(id || '').trim().slice(0, 100))
+        .filter(Boolean)
+    )
+  ).slice(0, 200);
+  if (!cleanIds.length) {
+    return { tableSupported: true, byCategoryId: new Map() };
+  }
+
+  const pool = await ensureConnected('main');
+  const req = pool.request();
+  const params = cleanIds.map((id, idx) => {
+    const p = `cid${idx}`;
+    req.input(p, sql.VarChar(100), id);
+    return `@${p}`;
+  });
+
+  try {
+    const res = await req.query(
+      `SELECT ProductApprovalID, CategoryID, ProductSegment, SellerEmail,
+              ApprovalStatus, SubmissionType, RejectionReason,
+              SubmittedDate, ReviewedBy, ReviewedDate
+       FROM dbo.ProductApprovals WITH (NOLOCK)
+       WHERE LTRIM(RTRIM(CategoryID)) IN (${params.join(', ')});`
+    );
+    const byCategoryId = new Map();
+    for (const row of res.recordset || []) {
+      const key = String(row.CategoryID || '').trim().toUpperCase();
+      if (key) byCategoryId.set(key, row);
+    }
+    return { tableSupported: true, byCategoryId };
+  } catch (err) {
+    if (err?.number === 208) return { tableSupported: false, byCategoryId: new Map() };
+    throw err;
+  }
+}
+
+async function getProductApprovalsByOwner(ownerEmail) {
+  const pool = await ensureConnected('main');
+  const emailVal = String(ownerEmail || '').trim().slice(0, 100);
+  const email25 = emailVal.slice(0, 25);
+  if (!emailVal) {
+    return { tableSupported: true, byCategoryId: new Map() };
+  }
+  try {
+    const res = await pool
+      .request()
+      .input('EmailFull', sql.VarChar(100), emailVal)
+      .input('Email25', sql.VarChar(25), email25)
+      .query(
+        `SELECT ProductApprovalID, CategoryID, ProductSegment, SellerEmail,
+                ApprovalStatus, SubmissionType, RejectionReason,
+                SubmittedDate, ReviewedBy, ReviewedDate
+         FROM dbo.ProductApprovals WITH (NOLOCK)
+         WHERE LOWER(LTRIM(RTRIM(SellerEmail))) IN (
+           LOWER(LTRIM(RTRIM(@EmailFull))),
+           LOWER(LTRIM(RTRIM(@Email25)))
+         );`
+      );
+    const byCategoryId = new Map();
+    for (const row of res.recordset || []) {
+      const key = String(row.CategoryID || '').trim().toUpperCase();
+      if (key) byCategoryId.set(key, row);
+    }
+    return { tableSupported: true, byCategoryId };
+  } catch (err) {
+    if (err?.number === 208) return { tableSupported: false, byCategoryId: new Map() };
+    throw err;
+  }
+}
+
+async function upsertProductApprovalSubmission({
+  categoryId,
+  segment,
+  sellerEmail,
+  submissionType = 'New',
+}) {
+  const pool = await ensureConnected('main');
+  const cleanId = String(categoryId || '').trim().slice(0, 100);
+  const cleanSeg = String(segment || '').trim().toLowerCase().slice(0, 20);
+  const cleanEmail = String(sellerEmail || '').trim().slice(0, 100);
+  const cleanSubType = String(submissionType || 'New').trim().slice(0, 20) || 'New';
+
+  try {
+    const res = await pool
+      .request()
+      .input('CategoryID', sql.VarChar(100), cleanId)
+      .input('ProductSegment', sql.VarChar(20), cleanSeg)
+      .input('SellerEmail', sql.VarChar(100), cleanEmail)
+      .input('SubmissionType', sql.VarChar(20), cleanSubType)
+      .query(
+        `IF EXISTS (
+           SELECT 1 FROM dbo.ProductApprovals WITH (UPDLOCK, HOLDLOCK)
+           WHERE UPPER(LTRIM(RTRIM(CategoryID))) = UPPER(LTRIM(RTRIM(@CategoryID)))
+         )
+         BEGIN
+           UPDATE dbo.ProductApprovals
+           SET ApprovalStatus = 'Pending',
+               SubmissionType = @SubmissionType,
+               RejectionReason = NULL,
+               SubmittedDate = SYSUTCDATETIME(),
+               ReviewedBy = NULL,
+               ReviewedDate = NULL
+           WHERE UPPER(LTRIM(RTRIM(CategoryID))) = UPPER(LTRIM(RTRIM(@CategoryID)));
+         END
+         ELSE
+         BEGIN
+           INSERT INTO dbo.ProductApprovals (
+             CategoryID, ProductSegment, SellerEmail,
+             ApprovalStatus, SubmissionType, RejectionReason, SubmittedDate
+           )
+           VALUES (
+             @CategoryID, @ProductSegment, @SellerEmail,
+             'Pending', @SubmissionType, NULL, SYSUTCDATETIME()
+           );
+         END
+
+         SELECT TOP 1
+           ProductApprovalID, CategoryID, ProductSegment, SellerEmail,
+           ApprovalStatus, SubmissionType, RejectionReason,
+           SubmittedDate, ReviewedBy, ReviewedDate
+         FROM dbo.ProductApprovals WITH (NOLOCK)
+         WHERE UPPER(LTRIM(RTRIM(CategoryID))) = UPPER(LTRIM(RTRIM(@CategoryID)));`
+      );
+    return { tableSupported: true, record: res.recordset?.[0] || null };
+  } catch (err) {
+    if (err?.number === 208) return { tableSupported: false, record: null };
+    throw err;
+  }
+}
+
+async function deleteProductApprovalByCategoryId(categoryId) {
+  const pool = await ensureConnected('main');
+  const cleanId = String(categoryId || '').trim().slice(0, 100);
+  if (!cleanId) return { tableSupported: true, rowsAffected: 0 };
+  try {
+    const res = await pool
+      .request()
+      .input('CategoryID', sql.VarChar(100), cleanId)
+      .query(
+        `DELETE FROM dbo.ProductApprovals
+         WHERE UPPER(LTRIM(RTRIM(CategoryID))) = UPPER(LTRIM(RTRIM(@CategoryID)));`
+      );
+    return { tableSupported: true, rowsAffected: Number(res.rowsAffected?.[0] || 0) };
+  } catch (err) {
+    if (err?.number === 208) return { tableSupported: false, rowsAffected: 0 };
+    throw err;
+  }
 }
 
 async function uploadProductImageSlot(segmentCfg, categoryId, slot, imageBuffer) {
@@ -987,10 +1191,311 @@ async function getSellerProfileDetails(ownerEmail) {
     .query(
       `SELECT TOP 1 id, Acc_CreatedDate, UserName, Emailid, Mobile, ActiveStatus
        FROM dbo.AccountforSeller WITH (NOLOCK)
-       WHERE LTRIM(RTRIM(Emailid)) = LTRIM(RTRIM(@Emailid))
+       WHERE LOWER(LTRIM(RTRIM(Emailid))) = LOWER(LTRIM(RTRIM(@Emailid)))
        ORDER BY id DESC;`
     );
   return res.recordset?.[0] || null;
+}
+
+async function getSellerProfilePhotoMetaByEmail(ownerEmail) {
+  const pool = await ensureConnected('main');
+  const emailVal = String(ownerEmail || '').trim().slice(0, 256);
+  if (!emailVal) return { tableSupported: true, record: null };
+  try {
+    const res = await pool
+      .request()
+      .input('SellerEmail', sql.NVarChar(256), emailVal)
+      .query(
+        `SELECT TOP 1
+           SellerEmail,
+           ContentType,
+           FileName,
+           UpdatedOn,
+           DATALENGTH(PhotoData) AS ByteSize
+         FROM dbo.SellerProfilePhotos WITH (NOLOCK)
+         WHERE LOWER(LTRIM(RTRIM(SellerEmail))) = LOWER(LTRIM(RTRIM(@SellerEmail)))
+           AND PhotoData IS NOT NULL
+           AND DATALENGTH(PhotoData) > 0;`
+      );
+    return {
+      tableSupported: true,
+      record: res.recordset?.[0] || null,
+    };
+  } catch (err) {
+    if (err?.number === 208) {
+      return { tableSupported: false, record: null };
+    }
+    throw err;
+  }
+}
+
+async function getSellerProfilePhotoBinaryBySellerId(sellerId) {
+  const pool = await ensureConnected('main');
+  const idNum = Number(sellerId);
+  if (!Number.isFinite(idNum) || idNum <= 0) return null;
+  try {
+    const res = await pool
+      .request()
+      .input('SellerId', sql.Int, idNum)
+      .query(
+        `SELECT TOP 1
+           a.id AS SellerId,
+           p.SellerEmail,
+           p.PhotoData,
+           p.ContentType,
+           p.FileName,
+           p.UpdatedOn
+         FROM dbo.AccountforSeller a WITH (NOLOCK)
+         INNER JOIN dbo.SellerProfilePhotos p WITH (NOLOCK)
+           ON LOWER(LTRIM(RTRIM(p.SellerEmail))) = LOWER(LTRIM(RTRIM(a.Emailid)))
+         WHERE a.id = @SellerId
+           AND p.PhotoData IS NOT NULL
+           AND DATALENGTH(p.PhotoData) > 0
+         ORDER BY p.UpdatedOn DESC;`
+      );
+    return res.recordset?.[0] || null;
+  } catch (err) {
+    if (err?.number === 208) return null;
+    throw err;
+  }
+}
+
+async function upsertSellerProfilePhoto(ownerEmail, { photoBuffer, contentType, fileName }) {
+  const pool = await ensureConnected('main');
+  const emailVal = String(ownerEmail || '').trim().slice(0, 256);
+  const typeVal = String(contentType || 'image/jpeg').trim().slice(0, 100);
+  const cleanFileName = fileName ? String(fileName).trim().slice(0, 255) : null;
+
+  try {
+    const res = await pool
+      .request()
+      .input('SellerEmail', sql.NVarChar(256), emailVal)
+      .input('PhotoData', sql.VarBinary(sql.MAX), photoBuffer)
+      .input('ContentType', sql.NVarChar(100), typeVal)
+      .input('FileName', sql.NVarChar(255), cleanFileName)
+      .query(
+        `SET XACT_ABORT ON;
+         BEGIN TRAN;
+         UPDATE dbo.SellerProfilePhotos WITH (UPDLOCK, HOLDLOCK)
+         SET PhotoData = @PhotoData,
+             ContentType = @ContentType,
+             FileName = @FileName,
+             UpdatedOn = SYSUTCDATETIME()
+         WHERE LOWER(LTRIM(RTRIM(SellerEmail))) = LOWER(LTRIM(RTRIM(@SellerEmail)));
+         IF @@ROWCOUNT = 0
+         BEGIN
+           INSERT INTO dbo.SellerProfilePhotos (SellerEmail, PhotoData, ContentType, FileName, UpdatedOn)
+           VALUES (@SellerEmail, @PhotoData, @ContentType, @FileName, SYSUTCDATETIME());
+         END
+         COMMIT;
+         SELECT TOP 1
+           SellerEmail,
+           ContentType,
+           FileName,
+           UpdatedOn,
+           DATALENGTH(PhotoData) AS ByteSize
+         FROM dbo.SellerProfilePhotos WITH (NOLOCK)
+         WHERE LOWER(LTRIM(RTRIM(SellerEmail))) = LOWER(LTRIM(RTRIM(@SellerEmail)));`
+      );
+    return {
+      tableSupported: true,
+      record: res.recordset?.[0] || null,
+    };
+  } catch (err) {
+    if (err?.number === 208) {
+      throw new AppError(
+        'SellerProfilePhotos table is not available in the active database.',
+        501,
+        'FEATURE_REQUIRES_DB_SP_APPROVAL'
+      );
+    }
+    throw err;
+  }
+}
+
+async function deleteSellerProfilePhoto(ownerEmail) {
+  const pool = await ensureConnected('main');
+  const emailVal = String(ownerEmail || '').trim().slice(0, 256);
+  try {
+    const res = await pool
+      .request()
+      .input('SellerEmail', sql.NVarChar(256), emailVal)
+      .query(
+        `DELETE FROM dbo.SellerProfilePhotos
+         WHERE LOWER(LTRIM(RTRIM(SellerEmail))) = LOWER(LTRIM(RTRIM(@SellerEmail)));`
+      );
+    return {
+      tableSupported: true,
+      removed: Number(res.rowsAffected?.[0] || 0) > 0,
+    };
+  } catch (err) {
+    if (err?.number === 208) {
+      return { tableSupported: false, removed: false };
+    }
+    throw err;
+  }
+}
+
+async function getBusinessRegistrationByEmail(ownerEmail) {
+  const pool = await ensureConnected('main');
+  const emailVal = String(ownerEmail || '').trim().slice(0, 100);
+  const baseCols = `
+    BusinessRegistrationID,
+    BusinessName,
+    BusinessRegistrationAddress,
+    OfficeAddress,
+    BusinessType,
+    BusinessRegistrationNumber,
+    GSTIN,
+    BusinessPAN,
+    YearOfEstablishment,
+    BusinessCategory,
+    AccountHolderName,
+    BankName,
+    AccountNumber,
+    IFSCCode,
+    BranchName,
+    CreatedDate,
+    SellerEmail
+  `;
+
+  try {
+    const res = await pool
+      .request()
+      .input('SellerEmail', sql.VarChar(100), emailVal)
+      .query(
+        `SELECT TOP 1
+           ${baseCols},
+           ApprovalStatus,
+           RejectionReason,
+           ReviewedDate
+         FROM dbo.BusinessRegistrationDetails WITH (NOLOCK)
+         WHERE LOWER(LTRIM(RTRIM(SellerEmail))) = LOWER(LTRIM(RTRIM(@SellerEmail)))
+         ORDER BY BusinessRegistrationID DESC;`
+      );
+    return {
+      tableSupported: true,
+      hasApprovalColumns: true,
+      record: res.recordset?.[0] || null,
+    };
+  } catch (err) {
+    if (err?.number === 208) {
+      return { tableSupported: false, hasApprovalColumns: false, record: null };
+    }
+    if (err?.number !== 207) throw err;
+
+    const fallbackRes = await pool
+      .request()
+      .input('SellerEmail', sql.VarChar(100), emailVal)
+      .query(
+        `SELECT TOP 1 ${baseCols}
+         FROM dbo.BusinessRegistrationDetails WITH (NOLOCK)
+         WHERE LOWER(LTRIM(RTRIM(SellerEmail))) = LOWER(LTRIM(RTRIM(@SellerEmail)))
+         ORDER BY BusinessRegistrationID DESC;`
+      );
+    return {
+      tableSupported: true,
+      hasApprovalColumns: false,
+      record: fallbackRes.recordset?.[0] || null,
+    };
+  }
+}
+
+async function insertBusinessRegistrationDetails(ownerEmail, payload) {
+  const pool = await ensureConnected('main');
+  const emailVal = String(ownerEmail || '').trim().slice(0, 100);
+  const gstinVal = payload.gstin && String(payload.gstin).trim()
+    ? String(payload.gstin).trim().toUpperCase().slice(0, 15)
+    : null;
+
+  const spRes = await pool
+    .request()
+    .input('BusinessName', sql.NVarChar(200), String(payload.businessName).trim())
+    .input('BusinessRegistrationAddress', sql.NVarChar(500), String(payload.businessRegistrationAddress).trim())
+    .input('OfficeAddress', sql.NVarChar(500), String(payload.officeAddress).trim())
+    .input('BusinessType', sql.NVarChar(100), String(payload.businessType).trim())
+    .input('BusinessRegistrationNumber', sql.NVarChar(50), String(payload.businessRegistrationNumber).trim())
+    .input('GSTIN', sql.VarChar(15), gstinVal)
+    .input('BusinessPAN', sql.VarChar(10), String(payload.businessPAN).trim().toUpperCase())
+    .input('YearOfEstablishment', sql.VarChar(50), String(payload.yearOfEstablishment).trim())
+    .input('BusinessCategory', sql.NVarChar(150), String(payload.businessCategory).trim())
+    .input('AccountHolderName', sql.NVarChar(200), String(payload.accountHolderName).trim())
+    .input('BankName', sql.NVarChar(150), String(payload.bankName).trim())
+    .input('AccountNumber', sql.VarChar(34), String(payload.accountNumber).trim())
+    .input('IFSCCode', sql.VarChar(11), String(payload.ifscCode).trim().toUpperCase())
+    .input('BranchName', sql.NVarChar(150), String(payload.branchName).trim())
+    .input('SellerEmail', sql.VarChar(100), emailVal)
+    .execute('dbo.InsertBusinessRegistrationDetails');
+
+  const insertedId = Number(spRes.recordset?.[0]?.BusinessRegistrationID || 0);
+  const latest = await getBusinessRegistrationByEmail(emailVal);
+  return {
+    insertedId,
+    latest,
+  };
+}
+
+function mergeDistinctOptions(lists) {
+  const map = new Map();
+  for (const rows of lists) {
+    for (const row of rows || []) {
+      const label = String(row?.label || '').trim();
+      if (!label || label.toLowerCase() === 'nill') continue;
+      const key = label.toLowerCase();
+      const count = Number(row?.cnt || 0);
+      if (!map.has(key)) {
+        map.set(key, { label, count });
+      } else {
+        const curr = map.get(key);
+        curr.count += count;
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
+async function getBusinessRegistrationFieldOptions() {
+  const mainPool = await ensureConnected('main');
+
+  let regRows = { businessTypes: [], businessCategories: [], bankNames: [], years: [] };
+  try {
+    const res = await mainPool.request().query(`
+      SELECT 'businessType' AS kind, LTRIM(RTRIM(BusinessType)) AS label, COUNT(1) AS cnt
+      FROM dbo.BusinessRegistrationDetails WITH (NOLOCK)
+      WHERE ISNULL(LTRIM(RTRIM(BusinessType)), '') <> ''
+      GROUP BY LTRIM(RTRIM(BusinessType))
+      UNION ALL
+      SELECT 'businessCategory' AS kind, LTRIM(RTRIM(BusinessCategory)) AS label, COUNT(1) AS cnt
+      FROM dbo.BusinessRegistrationDetails WITH (NOLOCK)
+      WHERE ISNULL(LTRIM(RTRIM(BusinessCategory)), '') <> ''
+      GROUP BY LTRIM(RTRIM(BusinessCategory))
+      UNION ALL
+      SELECT 'bankName' AS kind, LTRIM(RTRIM(BankName)) AS label, COUNT(1) AS cnt
+      FROM dbo.BusinessRegistrationDetails WITH (NOLOCK)
+      WHERE ISNULL(LTRIM(RTRIM(BankName)), '') <> ''
+      GROUP BY LTRIM(RTRIM(BankName))
+      UNION ALL
+      SELECT 'year' AS kind, LTRIM(RTRIM(YearOfEstablishment)) AS label, COUNT(1) AS cnt
+      FROM dbo.BusinessRegistrationDetails WITH (NOLOCK)
+      WHERE ISNULL(LTRIM(RTRIM(YearOfEstablishment)), '') <> ''
+      GROUP BY LTRIM(RTRIM(YearOfEstablishment));
+    `);
+    for (const r of res.recordset || []) {
+      if (r.kind === 'businessType') regRows.businessTypes.push(r);
+      else if (r.kind === 'businessCategory') regRows.businessCategories.push(r);
+      else if (r.kind === 'bankName') regRows.bankNames.push(r);
+      else if (r.kind === 'year') regRows.years.push(r);
+    }
+  } catch (err) {
+    if (err?.number !== 208) throw err;
+  }
+
+  return {
+    businessTypes: mergeDistinctOptions([regRows.businessTypes]),
+    businessCategories: mergeDistinctOptions([regRows.businessCategories]),
+    bankNames: mergeDistinctOptions([regRows.bankNames]),
+    yearsOfEstablishment: mergeDistinctOptions([regRows.years]),
+  };
 }
 
 async function listSellerOrdersPaged(
@@ -1131,4 +1636,17 @@ module.exports = {
   listSellerOrdersPaged,
   updateSellerOrderPacking,
   getSellerProfileDetails,
+  getSellerProfilePhotoMetaByEmail,
+  getSellerProfilePhotoBinaryBySellerId,
+  upsertSellerProfilePhoto,
+  deleteSellerProfilePhoto,
+  getBusinessRegistrationByEmail,
+  insertBusinessRegistrationDetails,
+  getBusinessRegistrationFieldOptions,
+  isProductApprovalTableSupported,
+  getProductApprovalByCategoryId,
+  getProductApprovalsByCategoryIds,
+  getProductApprovalsByOwner,
+  upsertProductApprovalSubmission,
+  deleteProductApprovalByCategoryId,
 };

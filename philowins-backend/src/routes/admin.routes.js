@@ -1,6 +1,7 @@
 const express = require('express');
 const { adminController } = require('../controllers/admin.controller');
 const { authenticate, authorizeRoles } = require('../middleware/auth.middleware');
+const { compressionMiddleware } = require('../middleware/compression.middleware');
 const { validate } = require('../middleware/validate.middleware');
 const {
   sellerDashboardQuerySchema,
@@ -10,11 +11,15 @@ const {
 const {
   adminSellerParamsSchema,
   adminSellerStatusBodySchema,
+  adminSellerApprovalBodySchema,
+  adminSellerRejectBodySchema,
   adminDashboardQuerySchema,
   adminSellersQuerySchema,
   adminProductsQuerySchema,
   adminProductParamsSchema,
   adminProductStatusBodySchema,
+  adminProductApprovalBodySchema,
+  adminProductRejectBodySchema,
   adminRatingsQuerySchema,
   adminOrdersQuerySchema,
   adminOrderParamsSchema,
@@ -30,6 +35,7 @@ const {
 
 const router = express.Router();
 
+router.use(compressionMiddleware);
 router.use(authenticate, authorizeRoles('admin'));
 
 // System & Settings
@@ -43,6 +49,7 @@ router.patch('/profile', validate(adminProfileUpdateSchema, 'body'), adminContro
 router.get('/dashboard', validate(adminDashboardQuerySchema, 'query'), adminController.dashboard);
 
 // Seller Management
+router.get('/seller-options', adminController.sellerOptions);
 router.get('/sellers', validate(adminSellersQuerySchema, 'query'), adminController.sellersList);
 router.get('/sellers/:email', validate(adminSellerParamsSchema, 'params'), adminController.sellerDetail);
 router.patch(
@@ -51,8 +58,23 @@ router.patch(
   validate(adminSellerStatusBodySchema, 'body'),
   adminController.sellerUpdateStatus
 );
-router.post('/sellers/:email/approve-kyc', adminController.unsupportedSellerKyc);
-router.post('/sellers/:email/reject-kyc', adminController.unsupportedSellerKyc);
+router.post(
+  '/sellers/:email/approve-kyc',
+  validate(adminSellerParamsSchema, 'params'),
+  adminController.sellerApproveKyc
+);
+router.post(
+  '/sellers/:email/reject-kyc',
+  validate(adminSellerParamsSchema, 'params'),
+  validate(adminSellerRejectBodySchema, 'body'),
+  adminController.sellerRejectKyc
+);
+router.patch(
+  '/sellers/:email/approval',
+  validate(adminSellerParamsSchema, 'params'),
+  validate(adminSellerApprovalBodySchema, 'body'),
+  adminController.sellerUpdateApproval
+);
 
 // Existing Seller Inspector routes (preserved)
 router.get(
@@ -82,6 +104,23 @@ router.patch(
   validate(adminProductParamsSchema, 'params'),
   validate(adminProductStatusBodySchema, 'body'),
   adminController.productUpdateStatus
+);
+router.post(
+  '/products/:categoryId/approve',
+  validate(adminProductParamsSchema, 'params'),
+  adminController.productApprove
+);
+router.post(
+  '/products/:categoryId/reject',
+  validate(adminProductParamsSchema, 'params'),
+  validate(adminProductRejectBodySchema, 'body'),
+  adminController.productReject
+);
+router.patch(
+  '/products/:categoryId/approval',
+  validate(adminProductParamsSchema, 'params'),
+  validate(adminProductApprovalBodySchema, 'body'),
+  adminController.productUpdateApproval
 );
 router.get('/ratings', validate(adminRatingsQuerySchema, 'query'), adminController.ratingsList);
 

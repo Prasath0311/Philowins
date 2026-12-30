@@ -25,11 +25,22 @@ function isPositivePacked(packingStatus?: string | null, packingDate?: string | 
   return lower === 'packed' || lower === 'yes' || (lower.includes('pack') && !lower.includes('not'));
 }
 
+function isCodPaymentMode(paymentMode?: string | null): boolean {
+  const mode = String(paymentMode || '').trim().toLowerCase();
+  return (
+    mode === 'cash' ||
+    mode === 'cod' ||
+    mode === 'cash on delivery' ||
+    mode === 'cashondelivery' ||
+    mode === 'cash_on_delivery'
+  );
+}
+
 export function buildOrderTimeline(o: OrderLineItem): TimelineStep[] {
   const pay = (o.paymentStatus || '').toUpperCase();
   const paid = pay === 'PAID' || pay === 'SUCCESS' || pay === 'CONFIRMED';
   const payFailed = pay.includes('FAIL') || pay.includes('CANCEL');
-  const isCod = (o.paymentMode || '').toLowerCase() === 'cash';
+  const isCod = isCodPaymentMode(o.paymentMode);
   const verified = hasValue(o.orderVerification);
   const packed = isPositivePacked(o.packingStatus, o.packingDate);
   const sent = hasValue(o.orderSendDate);
@@ -51,8 +62,18 @@ export function buildOrderTimeline(o: OrderLineItem): TimelineStep[] {
     },
     {
       key: 'payment',
-      title: payFailed ? 'Payment Failed' : paid ? 'Payment Confirmed' : isCod ? 'Cash on Delivery' : 'Payment Pending',
-      subtitle: `${o.paymentMode || ''} (${o.paymentStatus || 'Pending'})`.trim(),
+      title: payFailed
+        ? 'Payment Failed'
+        : isCod
+          ? 'Cash on Delivery (COD)'
+          : paid
+            ? 'Payment Confirmed'
+            : 'Payment Pending',
+      subtitle: isCod
+        ? paid
+          ? 'COD Order (Collect on delivery)'
+          : 'COD Pending Confirmation'
+        : `${o.paymentMode || ''} (${o.paymentStatus || 'Pending'})`.trim(),
       done: paid || isCod,
       failed: payFailed,
     },
@@ -106,11 +127,11 @@ export function getOrderStatusChip(o: OrderLineItem): { tone: StatusTone; label:
   if (isPositivePacked(o.packingStatus, o.packingDate)) {
     return { tone: 'info', label: 'Packed' };
   }
-  if (pay === 'PAID' || pay === 'SUCCESS' || pay === 'CONFIRMED') {
-    return { tone: 'amber', label: 'Confirmed' };
+  if (isCodPaymentMode(o.paymentMode)) {
+    return { tone: 'amber', label: pay === 'PAID' || pay === 'CONFIRMED' ? 'COD' : 'COD Pending Pack' };
   }
-  if ((o.paymentMode || '').toLowerCase() === 'cash') {
-    return { tone: 'amber', label: 'COD Pending Pack' };
+  if (pay === 'PAID' || pay === 'SUCCESS' || pay === 'CONFIRMED') {
+    return { tone: 'amber', label: 'Paid' };
   }
   return { tone: 'warning', label: o.paymentStatus || 'Pending' };
 }

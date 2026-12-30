@@ -1,9 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -691,19 +689,15 @@ export const SellerActiveProductsSection: React.FC<SellerActiveProductsSectionPr
                 ))}
               </View>
 
-              {/* Virtualized Scrollable Table Body Only */}
-              <FlatList
-                data={items}
-                keyExtractor={(item, idx) => `${item.segment || 'seg'}_${item.categoryId}_${idx}`}
+              {/* Bounded Scrollable Table Body (nestedScrollEnabled avoids nested VirtualizedList warning) */}
+              <ScrollView
                 style={[styles.tableBodyScroll, { maxHeight: tableMaxHeight }]}
-                initialNumToRender={10}
-                maxToRenderPerBatch={12}
-                windowSize={5}
-                removeClippedSubviews={Platform.OS !== 'web'}
                 nestedScrollEnabled
                 showsVerticalScrollIndicator
-                renderItem={({ item, index: idx }) => (
+              >
+                {items.map((item, idx) => (
                   <TouchableOpacity
+                    key={`${item.segment || 'seg'}_${item.categoryId}_${idx}`}
                     onPress={() => setDetailItem(item)}
                     activeOpacity={0.85}
                     style={[styles.tableDataRow, idx % 2 === 1 && styles.tableDataRowAlt]}
@@ -752,24 +746,20 @@ export const SellerActiveProductsSection: React.FC<SellerActiveProductsSectionPr
                       );
                     })}
                   </TouchableOpacity>
-                )}
-              />
+                ))}
+              </ScrollView>
             </View>
           </ScrollView>
         ) : (
-          <FlatList
-            data={items}
-            keyExtractor={(item, idx) => `${item.segment || 'seg'}_${item.categoryId}_${idx}`}
+          <ScrollView
             style={[styles.cardsScroll, { maxHeight: tableMaxHeight + 24 }]}
-            initialNumToRender={8}
-            maxToRenderPerBatch={10}
-            windowSize={5}
-            removeClippedSubviews={Platform.OS !== 'web'}
             nestedScrollEnabled
             showsVerticalScrollIndicator
             contentContainerStyle={styles.cardsWrap}
-            renderItem={({ item }) => (
+          >
+            {items.map((item, idx) => (
               <TouchableOpacity
+                key={`${item.segment || 'seg'}_${item.categoryId}_${idx}`}
                 onPress={() => setDetailItem(item)}
                 activeOpacity={0.9}
                 style={styles.mobileCard}
@@ -827,8 +817,8 @@ export const SellerActiveProductsSection: React.FC<SellerActiveProductsSectionPr
                   {renderInlineActions(item)}
                 </View>
               </TouchableOpacity>
-            )}
-          />
+            ))}
+          </ScrollView>
         )}
 
         <PaginationBar

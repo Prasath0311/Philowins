@@ -27,7 +27,11 @@ import {
 import { SmartProductImage } from '../../components/common/SmartProductImage';
 import { EmptyView, ErrorView } from '../../components/common/StateViews';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
-import type { SellerProductSummary, SellerSegmentFilter } from '../../types/api.types';
+import type {
+  SellerProductApprovalSummary,
+  SellerProductSummary,
+  SellerSegmentFilter,
+} from '../../types/api.types';
 import { FadeIn, MOTION, PressableScale, StatusChip, useToast } from '../../ui';
 import { showAlert } from '../../utils/alert';
 import { formatInr } from '../../utils/currency';
@@ -42,6 +46,7 @@ const SEGMENTS: Array<{ id: SellerSegmentFilter; label: string }> = [
 ];
 
 type StatusFilter = 'all' | 'active' | 'inactive';
+type ApprovalFilter = 'all' | 'pending' | 'approved' | 'rejected' | 'suspended';
 type StockFilter = 'all' | 'in_stock' | 'low_stock' | 'out_of_stock';
 type ProductSort = 'newest' | 'oldest' | 'price_asc' | 'price_desc' | 'stock_asc' | 'stock_desc';
 
@@ -49,6 +54,14 @@ const STATUS_FILTERS: Array<{ id: StatusFilter; label: string }> = [
   { id: 'active', label: 'Active' },
   { id: 'inactive', label: 'Deactive' },
   { id: 'all', label: 'All' },
+];
+
+const APPROVAL_FILTERS: Array<{ id: ApprovalFilter; label: string }> = [
+  { id: 'all', label: 'All Approval States' },
+  { id: 'pending', label: 'Pending Approval' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'rejected', label: 'Rejected' },
+  { id: 'suspended', label: 'Suspended' },
 ];
 
 const STOCK_FILTERS: Array<{ id: StockFilter; label: string }> = [
@@ -82,8 +95,8 @@ const PRODUCT_TABLE_COLS: ProductTableCol[] = [
   { key: 'finalPrice', label: 'FinalPrice', width: 96 },
   { key: 'totalStock', label: 'Stock', width: 88 },
   { key: 'dateAdded', label: 'DateAdded', width: 145 },
-  { key: 'status', label: 'Status', width: 90 },
-  { key: 'actions', label: 'Actions', width: 235 },
+  { key: 'status', label: 'Approval & Live', width: 148 },
+  { key: 'actions', label: 'Actions', width: 255 },
 ];
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
@@ -102,11 +115,24 @@ function variantSummary(item: SellerProductSummary): string {
   return parts.filter(Boolean).join(' · ') || '-';
 }
 
+function getApprovalBadgeProps(item: SellerProductSummary): {
+  tone: 'success' | 'warning' | 'danger' | 'neutral';
+  label: string;
+} | null {
+  if (!item.approvalTableSupported && !item.approvalStatus) return null;
+  const st = String(item.approvalStatus || '').trim();
+  if (st === 'Pending') return { tone: 'warning', label: 'Pending Approval' };
+  if (st === 'Rejected') return { tone: 'danger', label: 'Rejected' };
+  if (st === 'Suspended') return { tone: 'danger', label: 'Suspended' };
+  return null;
+}
+
 export const SellerProductsScreen: React.FC<{
   onNavigateRoute?: (route: SellerRouteKey) => void;
 }> = ({ onNavigateRoute }) => {
   const [segment, setSegment] = useState<SellerSegmentFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
+  const [approvalFilter, setApprovalFilter] = useState<ApprovalFilter>('all');
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
   const [sortBy, setSortBy] = useState<ProductSort>('newest');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
@@ -116,6 +142,7 @@ export const SellerProductsScreen: React.FC<{
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [items, setItems] = useState<SellerProductSummary[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
+  const [approvalSummary, setApprovalSummary] = useState<SellerProductApprovalSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,22 +158,25 @@ export const SellerProductsScreen: React.FC<{
 
   const filterSections = useMemo<SellerFilterSection[]>(
     () => [
-      { key: 'status', title: 'Listing Status', value: statusFilter, options: STATUS_FILTERS },
+      { key: 'approval', title: 'Admin Approval', value: approvalFilter, options: APPROVAL_FILTERS },
+      { key: 'status', title: 'Store Visibility', value: statusFilter, options: STATUS_FILTERS },
       { key: 'segment', title: 'Category', value: segment, options: SEGMENTS },
       { key: 'stock', title: 'Stock Level', value: stockFilter, options: STOCK_FILTERS },
       { key: 'sort', title: 'Sort Products By', value: sortBy, options: SORT_OPTIONS },
     ],
-    [statusFilter, segment, stockFilter, sortBy]
+    [approvalFilter, statusFilter, segment, stockFilter, sortBy]
   );
 
   const activeFilterCount =
     (segment !== 'all' ? 1 : 0) +
+    (approvalFilter !== 'all' ? 1 : 0) +
     (statusFilter !== 'active' ? 1 : 0) +
     (stockFilter !== 'all' ? 1 : 0) +
     (sortBy !== 'newest' ? 1 : 0);
 
   const clearAllFilters = () => {
     setSegment('all');
+    setApprovalFilter('all');
     setStatusFilter('active');
     setStockFilter('all');
     setSortBy('newest');
@@ -169,6 +199,7 @@ export const SellerProductsScreen: React.FC<{
     async (
       seg: SellerSegmentFilter,
       st: StatusFilter,
+      appr: ApprovalFilter,
       page: number,
       limit: number,
       search: string,
@@ -186,9 +217,9 @@ export const SellerProductsScreen: React.FC<{
           page,
           limit,
           undefined,
-          st,
+          appr !== 'all' && appr !== 'approved' ? 'all' : st,
           search || undefined,
-          { stockStatus: stock, sortBy: sort }
+          { approvalStatus: appr, stockStatus: stock, sortBy: sort }
         );
         if (reqId !== reqIdRef.current) return;
         const nextTotal = Number(res.totalRecords || 0);
@@ -199,6 +230,7 @@ export const SellerProductsScreen: React.FC<{
         }
         setItems(res.items || []);
         setTotalRecords(nextTotal);
+        setApprovalSummary(res.approvalSummary || null);
       } catch (err) {
         if (reqId === reqIdRef.current) {
           setError((err as Error).message || 'Could not load products.');
@@ -214,8 +246,8 @@ export const SellerProductsScreen: React.FC<{
   );
 
   useEffect(() => {
-    void loadProducts(segment, statusFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, false);
-  }, [segment, statusFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, loadProducts]);
+    void loadProducts(segment, statusFilter, approvalFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, false);
+  }, [segment, statusFilter, approvalFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, loadProducts]);
 
   const handleChangePageSize = useCallback((nextSize: number) => {
     setPageSize(nextSize);
@@ -225,19 +257,32 @@ export const SellerProductsScreen: React.FC<{
   const handleToggleActive = useCallback(
     async (item: SellerProductSummary) => {
       if (actionLock.current) return;
+      const approvalBadge = getApprovalBadgeProps(item);
       const currentlyActive = String(item.isActive || '').trim().toLowerCase() === 'yes';
       const nextStatus: 'Yes' | 'No' = currentlyActive ? 'No' : 'Yes';
+      if (nextStatus === 'Yes' && approvalBadge) {
+        showAlert(
+          'Admin Approval Required',
+          item.approvalStatus === 'Rejected'
+            ? `Rejected reason: ${item.rejectionReason || 'Needs review'}. Tap Fix & Resubmit to edit and submit again.`
+            : item.approvalStatus === 'Suspended'
+              ? 'This listing is currently suspended by Admin.'
+              : 'This listing is awaiting Admin approval and cannot be set Active yet.'
+        );
+        return;
+      }
       actionLock.current = true;
       setBusyId(item.categoryId);
       try {
         await sellerApi.toggleProductStatus(item.categoryId, nextStatus);
         if (
-          (statusFilter === 'active' && nextStatus === 'No') ||
-          (statusFilter === 'inactive' && nextStatus === 'Yes')
+          approvalFilter === 'all' &&
+          ((statusFilter === 'active' && nextStatus === 'No') ||
+            (statusFilter === 'inactive' && nextStatus === 'Yes'))
         ) {
           setItems((curr) => curr.filter((it) => it.categoryId !== item.categoryId));
           setTotalRecords((prev) => Math.max(0, prev - 1));
-          void loadProducts(segment, statusFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, true);
+          void loadProducts(segment, statusFilter, approvalFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, true);
         } else {
           setItems((curr) =>
             curr.map((it) =>
@@ -255,7 +300,7 @@ export const SellerProductsScreen: React.FC<{
         setBusyId(null);
       }
     },
-    [appliedSearch, loadProducts, pageIndex, pageSize, segment, sortBy, statusFilter, stockFilter, toast]
+    [appliedSearch, approvalFilter, loadProducts, pageIndex, pageSize, segment, sortBy, statusFilter, stockFilter, toast]
   );
 
   const handleDelete = useCallback(
@@ -279,7 +324,7 @@ export const SellerProductsScreen: React.FC<{
                   setItems((curr) => curr.filter((it) => it.categoryId !== item.categoryId));
                   setTotalRecords((prev) => Math.max(0, prev - 1));
                   toast.success(`Deleted ${item.categoryId}`);
-                  void loadProducts(segment, statusFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, true);
+                  void loadProducts(segment, statusFilter, approvalFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, true);
                 } catch (err) {
                   showAlert('Delete Failed', (err as Error).message);
                 } finally {
@@ -292,11 +337,13 @@ export const SellerProductsScreen: React.FC<{
         ]
       );
     },
-    [appliedSearch, loadProducts, pageIndex, pageSize, segment, sortBy, statusFilter, stockFilter, toast]
+    [appliedSearch, approvalFilter, loadProducts, pageIndex, pageSize, segment, sortBy, statusFilter, stockFilter, toast]
   );
 
   const renderRowActions = (item: SellerProductSummary, compact = false) => {
     const isItemActive = String(item.isActive || '').trim().toLowerCase() === 'yes';
+    const approvalBlocked = Boolean(getApprovalBadgeProps(item));
+    const isRejected = item.approvalStatus === 'Rejected';
     const rowBusy = busyId === item.categoryId;
     return (
       <View style={compact ? styles.tableActionsRow : styles.btnRow}>
@@ -307,7 +354,7 @@ export const SellerProductsScreen: React.FC<{
           style={compact ? styles.tblEditBtn : styles.editBtn}
         >
           <Ionicons name="create-outline" size={14} color={COLORS.textInverse} />
-          <Text style={styles.editText}>Edit</Text>
+          <Text style={styles.editText}>{isRejected ? 'Fix' : 'Edit'}</Text>
         </PressableScale>
 
         <PressableScale
@@ -316,7 +363,11 @@ export const SellerProductsScreen: React.FC<{
           haptic="selection"
           style={[
             compact ? styles.tblToggleBtn : styles.toggleBtn,
-            isItemActive ? styles.deactivateBtn : styles.activateBtn,
+            approvalBlocked
+              ? styles.lockedToggleBtn
+              : isItemActive
+                ? styles.deactivateBtn
+                : styles.activateBtn,
           ]}
         >
           {rowBusy ? (
@@ -328,10 +379,14 @@ export const SellerProductsScreen: React.FC<{
             <Text
               style={[
                 styles.toggleText,
-                isItemActive ? styles.deactivateText : styles.activateText,
+                approvalBlocked
+                  ? styles.lockedToggleText
+                  : isItemActive
+                    ? styles.deactivateText
+                    : styles.activateText,
               ]}
             >
-              {isItemActive ? 'Deactive' : 'Active'}
+              {approvalBlocked ? 'Locked' : isItemActive ? 'Deactive' : 'Active'}
             </Text>
           )}
         </PressableScale>
@@ -356,7 +411,7 @@ export const SellerProductsScreen: React.FC<{
         <View style={styles.panelCard}>
           {/* Header + View Mode Switcher (no breadcrumb) */}
           <View style={styles.headRow}>
-            <View style={{ flex: 1 }}>
+            <View style={styles.titleBlock}>
               <View style={styles.titleRow}>
                 <Text style={styles.heading}>Products</Text>
                 <View style={styles.totalBadge}>
@@ -364,43 +419,76 @@ export const SellerProductsScreen: React.FC<{
                 </View>
                 <View style={styles.statusMiniBadge}>
                   <Text style={styles.statusMiniTxt}>
-                    {statusFilter === 'active'
-                      ? 'Active'
-                      : statusFilter === 'inactive'
-                        ? 'Deactive'
-                        : 'All'}
+                    {approvalFilter !== 'all'
+                      ? APPROVAL_FILTERS.find((a) => a.id === approvalFilter)?.label || approvalFilter
+                      : statusFilter === 'active'
+                        ? 'Active'
+                        : statusFilter === 'inactive'
+                          ? 'Deactive'
+                          : 'All'}
                   </Text>
                 </View>
               </View>
             </View>
 
-            <View style={styles.viewSwitch}>
+            <View style={styles.headRightRow}>
               <TouchableOpacity
-                onPress={() => setViewMode('table')}
-                style={[styles.viewBtn, viewMode === 'table' && styles.viewBtnActive]}
+                onPress={() =>
+                  void loadProducts(
+                    segment,
+                    statusFilter,
+                    approvalFilter,
+                    pageIndex,
+                    pageSize,
+                    appliedSearch,
+                    stockFilter,
+                    sortBy,
+                    true
+                  )
+                }
+                disabled={refreshing || loading}
+                activeOpacity={0.85}
+                style={[styles.refreshBtn, (refreshing || loading) && styles.refreshBtnBusy]}
+                accessibilityLabel="Refresh products and approval status"
               >
-                <Ionicons
-                  name="grid-outline"
-                  size={15}
-                  color={viewMode === 'table' ? '#FFFFFF' : '#475569'}
-                />
-                <Text style={[styles.viewBtnTxt, viewMode === 'table' && styles.viewBtnTxtActive]}>
-                  Table
+                {refreshing ? (
+                  <ActivityIndicator size="small" color="#0F172A" />
+                ) : (
+                  <Ionicons name="refresh-outline" size={16} color="#0F172A" />
+                )}
+                <Text style={styles.refreshBtnTxt}>
+                  {refreshing ? 'Refreshing...' : 'Refresh'}
                 </Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setViewMode('cards')}
-                style={[styles.viewBtn, viewMode === 'cards' && styles.viewBtnActive]}
-              >
-                <Ionicons
-                  name="list-outline"
-                  size={15}
-                  color={viewMode === 'cards' ? '#FFFFFF' : '#475569'}
-                />
-                <Text style={[styles.viewBtnTxt, viewMode === 'cards' && styles.viewBtnTxtActive]}>
-                  Cards
-                </Text>
-              </TouchableOpacity>
+
+              <View style={styles.viewSwitch}>
+                <TouchableOpacity
+                  onPress={() => setViewMode('table')}
+                  style={[styles.viewBtn, viewMode === 'table' && styles.viewBtnActive]}
+                >
+                  <Ionicons
+                    name="grid-outline"
+                    size={15}
+                    color={viewMode === 'table' ? '#FFFFFF' : '#475569'}
+                  />
+                  <Text style={[styles.viewBtnTxt, viewMode === 'table' && styles.viewBtnTxtActive]}>
+                    Table
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setViewMode('cards')}
+                  style={[styles.viewBtn, viewMode === 'cards' && styles.viewBtnActive]}
+                >
+                  <Ionicons
+                    name="list-outline"
+                    size={15}
+                    color={viewMode === 'cards' ? '#FFFFFF' : '#475569'}
+                  />
+                  <Text style={[styles.viewBtnTxt, viewMode === 'cards' && styles.viewBtnTxtActive]}>
+                    Cards
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
 
@@ -463,6 +551,70 @@ export const SellerProductsScreen: React.FC<{
               </TouchableOpacity>
             </View>
 
+            {approvalSummary && (approvalSummary.pending > 0 || approvalSummary.rejected > 0 || approvalSummary.suspended > 0) ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.activeChipsScroll}
+                contentContainerStyle={styles.activeChipsRow}
+              >
+                {approvalSummary.pending > 0 ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setApprovalFilter((curr) => (curr === 'pending' ? 'all' : 'pending'));
+                      setPageIndex(1);
+                    }}
+                    style={[
+                      styles.approvalQuickPill,
+                      styles.approvalPendingPill,
+                      approvalFilter === 'pending' && styles.approvalQuickPillActive,
+                    ]}
+                  >
+                    <Ionicons name="time-outline" size={13} color="#B45309" />
+                    <Text style={styles.approvalPendingTxt}>
+                      Pending Approval ({approvalSummary.pending})
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+                {approvalSummary.rejected > 0 ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setApprovalFilter((curr) => (curr === 'rejected' ? 'all' : 'rejected'));
+                      setPageIndex(1);
+                    }}
+                    style={[
+                      styles.approvalQuickPill,
+                      styles.approvalRejectedPill,
+                      approvalFilter === 'rejected' && styles.approvalQuickPillActive,
+                    ]}
+                  >
+                    <Ionicons name="alert-circle-outline" size={13} color="#B91C1C" />
+                    <Text style={styles.approvalRejectedTxt}>
+                      Rejected ({approvalSummary.rejected})
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+                {approvalSummary.suspended > 0 ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setApprovalFilter((curr) => (curr === 'suspended' ? 'all' : 'suspended'));
+                      setPageIndex(1);
+                    }}
+                    style={[
+                      styles.approvalQuickPill,
+                      styles.approvalRejectedPill,
+                      approvalFilter === 'suspended' && styles.approvalQuickPillActive,
+                    ]}
+                  >
+                    <Ionicons name="ban-outline" size={13} color="#B91C1C" />
+                    <Text style={styles.approvalRejectedTxt}>
+                      Suspended ({approvalSummary.suspended})
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </ScrollView>
+            ) : null}
+
             {activeFilterCount > 0 || appliedSearch ? (
               <ScrollView
                 horizontal
@@ -470,6 +622,20 @@ export const SellerProductsScreen: React.FC<{
                 style={styles.activeChipsScroll}
                 contentContainerStyle={styles.activeChipsRow}
               >
+                {approvalFilter !== 'all' ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setApprovalFilter('all');
+                      setPageIndex(1);
+                    }}
+                    style={styles.filterTag}
+                  >
+                    <Text style={styles.filterTagTxt}>
+                      Approval: {APPROVAL_FILTERS.find((a) => a.id === approvalFilter)?.label || approvalFilter}
+                    </Text>
+                    <Ionicons name="close-circle" size={14} color="#1D4ED8" />
+                  </TouchableOpacity>
+                ) : null}
                 {segment !== 'all' ? (
                   <TouchableOpacity
                     onPress={() => {
@@ -532,6 +698,7 @@ export const SellerProductsScreen: React.FC<{
             title="Filter & Sort Products"
             sections={filterSections}
             onApply={(next) => {
+              setApprovalFilter((next.approval || 'all') as ApprovalFilter);
               setStatusFilter((next.status || 'active') as StatusFilter);
               setSegment((next.segment || 'all') as SellerSegmentFilter);
               setStockFilter((next.stock || 'all') as StockFilter);
@@ -562,7 +729,7 @@ export const SellerProductsScreen: React.FC<{
                 <ErrorView
                   message={error}
                   onRetry={() =>
-                    void loadProducts(segment, statusFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, false)
+                    void loadProducts(segment, statusFilter, approvalFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, false)
                   }
                 />
               ) : items.length === 0 ? (
@@ -626,6 +793,7 @@ export const SellerProductsScreen: React.FC<{
                             void loadProducts(
                               segment,
                               statusFilter,
+                              approvalFilter,
                               pageIndex,
                               pageSize,
                               appliedSearch,
@@ -758,13 +926,19 @@ export const SellerProductsScreen: React.FC<{
                           );
                         }
                         if (col.key === 'status') {
+                          const appBadge = getApprovalBadgeProps(item);
                           return (
-                            <View key={col.key} style={[styles.tableCell, { width: col.width }]}>
+                            <View key={col.key} style={[styles.tableCell, { width: col.width, gap: 4 }]}>
                               <StatusChip
                                 compact
-                                tone={isItemActive ? 'success' : 'neutral'}
-                                label={isItemActive ? 'Active' : 'Deactive'}
+                                tone={appBadge ? appBadge.tone : isItemActive ? 'success' : 'neutral'}
+                                label={appBadge ? appBadge.label : isItemActive ? 'Active' : 'Deactive'}
                               />
+                              {item.approvalStatus === 'Rejected' && item.rejectionReason ? (
+                                <Text style={styles.rejHintTxt} numberOfLines={2}>
+                                  {item.rejectionReason}
+                                </Text>
+                              ) : null}
                             </View>
                           );
                         }
@@ -810,6 +984,7 @@ export const SellerProductsScreen: React.FC<{
                         void loadProducts(
                           segment,
                           statusFilter,
+                          approvalFilter,
                           pageIndex,
                           pageSize,
                           appliedSearch,
@@ -830,12 +1005,25 @@ export const SellerProductsScreen: React.FC<{
                         <View style={styles.body}>
                           <View style={styles.badgesTop}>
                             <Text style={styles.code}>{item.categoryId}</Text>
-                            <StatusChip
-                              compact
-                              tone={isItemActive ? 'success' : 'neutral'}
-                              label={isItemActive ? 'Active' : 'Deactive'}
-                            />
+                            {(() => {
+                              const appBadge = getApprovalBadgeProps(item);
+                              return (
+                                <StatusChip
+                                  compact
+                                  tone={appBadge ? appBadge.tone : isItemActive ? 'success' : 'neutral'}
+                                  label={appBadge ? appBadge.label : isItemActive ? 'Active' : 'Deactive'}
+                                />
+                              );
+                            })()}
                           </View>
+                          {item.approvalStatus === 'Rejected' && item.rejectionReason ? (
+                            <View style={styles.cardRejectBox}>
+                              <Ionicons name="alert-circle-outline" size={13} color="#B91C1C" />
+                              <Text style={styles.rejHintTxt} numberOfLines={2}>
+                                {item.rejectionReason}
+                              </Text>
+                            </View>
+                          ) : null}
                           <Text style={styles.title} numberOfLines={2}>
                             {item.productName}
                           </Text>
@@ -906,12 +1094,17 @@ export const SellerProductsScreen: React.FC<{
               if (updatedItem) {
                 const updatedActive =
                   String(updatedItem.isActive || '').trim().toLowerCase() === 'yes';
-                if (
-                  (statusFilter === 'active' && !updatedActive) ||
-                  (statusFilter === 'inactive' && updatedActive)
-                ) {
+                const matchesStatus =
+                  approvalFilter !== 'all' ||
+                  !((statusFilter === 'active' && !updatedActive) ||
+                    (statusFilter === 'inactive' && updatedActive));
+                const matchesApproval =
+                  approvalFilter === 'all' ||
+                  String(updatedItem.approvalStatus || '').toLowerCase() === approvalFilter;
+                if (!matchesStatus || !matchesApproval) {
                   setItems((curr) => curr.filter((it) => it.categoryId !== categoryId));
                   setTotalRecords((prev) => Math.max(0, prev - 1));
+                  void loadProducts(segment, statusFilter, approvalFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, true);
                   return;
                 }
                 const bust = Date.now();
@@ -923,8 +1116,9 @@ export const SellerProductsScreen: React.FC<{
                     it.categoryId === categoryId ? { ...updatedItem, imageUrl: freshUrl } : it
                   )
                 );
+                void loadProducts(segment, statusFilter, approvalFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, true);
               } else {
-                void loadProducts(segment, statusFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, true);
+                void loadProducts(segment, statusFilter, approvalFilter, pageIndex, pageSize, appliedSearch, stockFilter, sortBy, true);
               }
             }}
             onStatusChanged={(categoryId, nextIsActive) => {
@@ -981,11 +1175,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    columnGap: 12,
+    rowGap: 8,
     flexWrap: 'wrap',
     flexShrink: 0,
   },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  titleBlock: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 180,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
   heading: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
   totalBadge: {
     paddingHorizontal: 10,
@@ -1001,6 +1206,27 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1F5F9',
   },
   statusMiniTxt: { fontSize: 11.5, fontWeight: '700', color: '#334155' },
+
+  headRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  refreshBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+  },
+  refreshBtnBusy: { opacity: 0.7 },
+  refreshBtnTxt: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
 
   viewSwitch: {
     flexDirection: 'row',
@@ -1252,6 +1478,34 @@ const styles = StyleSheet.create({
   toggleText: { fontSize: 12, fontWeight: '800' },
   deactivateText: { color: COLORS.warningAmber },
   activateText: { color: COLORS.successGreen },
+  lockedToggleBtn: { backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' },
+  lockedToggleText: { color: '#64748B' },
+  rejHintTxt: { fontSize: 11, fontWeight: '600', color: '#B91C1C', flexShrink: 1 },
+  cardRejectBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  approvalQuickPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+  },
+  approvalPendingPill: { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
+  approvalRejectedPill: { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
+  approvalQuickPillActive: { borderWidth: 2, borderColor: '#0F172A' },
+  approvalPendingTxt: { fontSize: 11.5, fontWeight: '800', color: '#B45309' },
+  approvalRejectedTxt: { fontSize: 11.5, fontWeight: '800', color: '#B91C1C' },
   deleteBtn: {
     minHeight: 40,
     flexDirection: 'row',

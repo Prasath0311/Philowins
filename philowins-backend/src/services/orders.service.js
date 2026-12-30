@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const env = require('../config/env');
 const { AppError } = require('../utils/errors');
 const { buildProductImagePath } = require('../utils/imageMime');
+const { formatPaymentDisplayStatus } = require('../utils/paymentDisplay');
 const cartRepository = require('../repositories/cart.repository');
 const customerRepository = require('../repositories/customer.repository');
 const ordersRepository = require('../repositories/orders.repository');
@@ -35,6 +36,7 @@ function normalizeOrderRow(row) {
     amount: Number(row.Amount || 0),
     paymentMode: row.PaymentMode,
     paymentStatus: row.PaymentStatus,
+    paymentDisplayStatus: formatPaymentDisplayStatus(row.PaymentStatus, row.PaymentMode),
     message: row.Message,
     totalDeliveryCharges: Number(row.TotalDeliveryCharges || 0),
     totalAmount: Number(row.TotalAmount || 0),
@@ -184,6 +186,7 @@ function createOrdersService({
         return {
           orderId,
           paymentStatus: 'PAID',
+          paymentDisplayStatus: formatPaymentDisplayStatus('PAID', paymentMode),
           alreadyConfirmed: true,
         };
       }
@@ -227,6 +230,7 @@ function createOrdersService({
       return {
         orderId,
         paymentStatus: resolvedStatus,
+        paymentDisplayStatus: formatPaymentDisplayStatus(resolvedStatus, paymentMode),
         confirmedItems: paidItems.length,
         ...(stockWarnings.length ? { stockWarnings } : {}),
       };

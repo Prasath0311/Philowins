@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AdminOrderDetail, type AdminOrderHeader } from '../api';
-import { Drawer, fmtDate, inr, LoadingOrError, RequirementNotice, SellerSelect, StatusBadge, TableFrame } from '../components/ui';
+import {
+  Drawer,
+  fmtDate,
+  formatPaymentMode,
+  formatPaymentStatusLabel,
+  inr,
+  LoadingOrError,
+  RequirementNotice,
+  SellerSelect,
+  StatusBadge,
+  TableFrame,
+} from '../components/ui';
 
 type OrderTab = 'all' | 'paid' | 'not_packed' | 'packed' | 'pending' | 'active' | 'multi_seller';
 
@@ -90,7 +101,7 @@ export function OrdersPage({ initialSearch = '' }: { initialSearch?: string }) {
         {(
           [
             ['all', 'All Orders'],
-            ['paid', 'Confirmed (PAID)'],
+            ['paid', 'Confirmed (Paid / COD)'],
             ['not_packed', 'To Pack'],
             ['packed', 'Packed'],
             ['pending', 'Pending Payment'],
@@ -201,8 +212,8 @@ export function OrdersPage({ initialSearch = '' }: { initialSearch?: string }) {
                     {o.deliveryCharges > 0 && <div className="muted small">incl. {inr(o.deliveryCharges)} del</div>}
                   </td>
                   <td>
-                    <StatusBadge value={o.paymentStatus} />
-                    <div className="muted small">{o.paymentMode || '—'}</div>
+                    <StatusBadge value={o.paymentStatus} paymentMode={o.paymentMode} />
+                    <div className="muted small">{formatPaymentMode(o.paymentMode)}</div>
                   </td>
                   <td>
                     <StatusBadge value={o.packingSummary} />
@@ -236,7 +247,12 @@ export function OrdersPage({ initialSearch = '' }: { initialSearch?: string }) {
               <div className="kv-grid">
                 <div className="kv-item"><span>Customer</span><b>{orderDetail.customer.name}</b></div>
                 <div className="kv-item"><span>Phone / Email</span><b>{orderDetail.customer.phone} · {orderDetail.customer.email || '—'}</b></div>
-                <div className="kv-item"><span>Payment</span><b>{orderDetail.paymentStatus} ({orderDetail.paymentMode})</b></div>
+                <div className="kv-item">
+                  <span>Payment</span>
+                  <b>
+                    {formatPaymentStatusLabel(orderDetail.paymentStatus, orderDetail.paymentMode)} ({formatPaymentMode(orderDetail.paymentMode)})
+                  </b>
+                </div>
                 <div className="kv-item"><span>Packing Summary</span><b>{orderDetail.packingSummary}</b></div>
                 <div className="kv-item"><span>Items Subtotal</span><b>{inr(orderDetail.itemsSubtotal)}</b></div>
                 <div className="kv-item"><span>Delivery / Order Total</span><b>{inr(orderDetail.deliveryCharges)} / {inr(orderDetail.orderTotal)}</b></div>

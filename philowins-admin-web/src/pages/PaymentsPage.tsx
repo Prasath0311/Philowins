@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AdminPaymentTxn } from '../api';
-import { fmtDate, inr, KpiCard, LoadingOrError, RequirementNotice, SellerSelect, StatusBadge, TableFrame } from '../components/ui';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import {
+  fmtDate,
+  formatPaymentMode,
+  inr,
+  KpiCard,
+  LoadingOrError,
+  RequirementNotice,
+  SellerSelect,
+  StatusBadge,
+  TableFrame,
+} from '../components/ui';
 
 export function PaymentsPage() {
   const [paymentStatus, setPaymentStatus] = useState<'all' | 'PAID' | 'Pending' | 'ACTIVE'>('all');
@@ -9,6 +20,7 @@ export function PaymentsPage() {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 280);
   const [pageIndex, setPageIndex] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [data, setData] = useState<{
@@ -38,7 +50,7 @@ export function PaymentsPage() {
           sellerEmail: sellerEmail.trim() || undefined,
           fromDate: fromDate || undefined,
           toDate: toDate || undefined,
-          search: search.trim() || undefined,
+          search: debouncedSearch.trim() || undefined,
           pageIndex,
           pageSize,
         })
@@ -48,7 +60,7 @@ export function PaymentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [paymentStatus, paymentMode, sellerEmail, fromDate, toDate, search, pageIndex, pageSize]);
+  }, [paymentStatus, paymentMode, sellerEmail, fromDate, toDate, debouncedSearch, pageIndex, pageSize]);
 
   useEffect(() => {
     void load();
@@ -77,7 +89,7 @@ export function PaymentsPage() {
       {data && (
         <div className="grid">
           <KpiCard label="Total Order Transactions" value={String(data.summary.totalTransactions)} />
-          <KpiCard label="Successful (PAID)" value={inr(data.summary.paidAmount)} sub={`${data.summary.paidCount} orders`} tone="good" />
+          <KpiCard label="Confirmed (Paid / COD)" value={inr(data.summary.paidAmount)} sub={`${data.summary.paidCount} orders`} tone="good" />
           <KpiCard label="Legacy ACTIVE" value={inr(data.summary.legacyActiveAmount)} sub={`${data.summary.legacyActiveCount} orders`} tone="info" />
           <KpiCard label="Pending Payment" value={inr(data.summary.pendingAmount)} sub={`${data.summary.pendingCount} orders`} tone="warn" />
           <KpiCard label="Refunded Transactions" value="Not Enabled" sub="Awaiting refund gateway integration" pendingTag="Setup" />
@@ -104,7 +116,7 @@ export function PaymentsPage() {
           <span>Status</span>
           <select value={paymentStatus} onChange={(e) => { setPaymentStatus(e.target.value as 'all' | 'PAID' | 'Pending' | 'ACTIVE'); setPageIndex(1); }}>
             <option value="all">All Statuses</option>
-            <option value="PAID">PAID</option>
+            <option value="PAID">Confirmed (Paid / COD)</option>
             <option value="Pending">Pending</option>
             <option value="ACTIVE">ACTIVE (Legacy)</option>
           </select>
@@ -167,8 +179,8 @@ export function PaymentsPage() {
                     <div className="muted small">{p.customerPhone}</div>
                   </td>
                   <td className="small">{p.sellers.join(', ') || '—'}</td>
-                  <td>{p.paymentMode || '—'}</td>
-                  <td><StatusBadge value={p.paymentStatus} /></td>
+                  <td>{formatPaymentMode(p.paymentMode)}</td>
+                  <td><StatusBadge value={p.paymentStatus} paymentMode={p.paymentMode} /></td>
                   <td className="small">{p.message || '—'}</td>
                   <td className="num">{inr(p.itemsSubtotal)}</td>
                   <td className="num">{inr(p.deliveryCharges)}</td>

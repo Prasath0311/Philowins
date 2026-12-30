@@ -12,14 +12,18 @@ const pools = {
   electronics: electronicsPool,
 };
 
-const connectPromises = {};
+const connectPromises = new Map();
+const registeredPools = new Set();
 let initialized = false;
 
 for (const [poolName, pool] of Object.entries(pools)) {
-  pool.on('error', (err) => {
-    logger.error({ pool: poolName, err: err?.message }, 'SQL Server pool background error');
-    delete connectPromises[poolName];
-  });
+  if (!registeredPools.has(pool)) {
+    registeredPools.add(pool);
+    pool.on('error', (err) => {
+      logger.error({ pool: poolName, err: err?.message }, 'SQL Server pool background error');
+      connectPromises.delete(pool);
+    });
+  }
 }
 
 async function connectPool(poolName) {
@@ -28,11 +32,11 @@ async function connectPool(poolName) {
     throw new Error(`Unknown database pool "${poolName}"`);
   }
   if (pool.connected) return pool;
-  if (!connectPromises[poolName]) {
-    connectPromises[poolName] = pool
+  if (!connectPromises.has(pool)) {
+    const promise = pool
       .connect()
       .catch(async (err) => {
-        delete connectPromises[poolName];
+        connectPromises.delete(pool);
         try {
           if (pool.connecting || pool.connected) await pool.close();
         } catch {
@@ -41,17 +45,27 @@ async function connectPool(poolName) {
         throw err;
       })
       .finally(() => {
-        delete connectPromises[poolName];
+        connectPromises.delete(pool);
       });
+    connectPromises.set(pool, promise);
   }
-  await connectPromises[poolName];
+  await connectPromises.get(pool);
   return pool;
 }
 
 async function connectAllDatabases() {
   if (initialized) return pools;
 
-  await Promise.all(Object.keys(pools).map((name) => connectPool(name)));
+  const uniqueFirstNames = [];
+  const seenPools = new Set();
+  for (const [name, pool] of Object.entries(pools)) {
+    if (!seenPools.has(pool)) {
+      seenPools.add(pool);
+      uniqueFirstNames.push(name);
+    }
+  }
+
+  await Promise.all(uniqueFirstNames.map((name) => connectPool(name)));
 
   initialized = true;
   logger.info(
@@ -59,8 +73,9 @@ async function connectAllDatabases() {
       server: env.db.server,
       authType: env.db.authType,
       databases: env.db.databases,
+      distinctPools: uniqueFirstNames.length,
     },
-    'Connected all 4 Philowins SQL Server pools'
+    'Connected Philowins SQL Server pools'
   );
   return pools;
 }
@@ -71,23 +86,35 @@ async function ensureConnected(poolName) {
 
 async function checkDatabasesHealth() {
   const results = {};
-  const entries = Object.entries(pools);
+  const byPool = new Map();
+
+  for (const [key, pool] of Object.entries(pools)) {
+    if (!byPool.has(pool)) {
+      byPool.set(pool, { repKey: key, keys: [] });
+    }
+    byPool.get(pool).keys.push(key);
+  }
 
   await Promise.all(
-    entries.map(async ([key]) => {
+    Array.from(byPool.values()).map(async ({ repKey, keys }) => {
       try {
-        const pool = await connectPool(key);
+        const pool = await connectPool(repKey);
         const res = await pool.request().query('SELECT DB_NAME() AS databaseName, 1 AS ok');
-        results[key] = {
-          status: 'up',
-          database: res.recordset[0]?.databaseName || env.db.databases[key],
-        };
+        const dbName = res.recordset[0]?.databaseName;
+        for (const k of keys) {
+          results[k] = {
+            status: 'up',
+            database: dbName || env.db.databases[k],
+          };
+        }
       } catch (err) {
-        results[key] = {
-          status: 'down',
-          database: env.db.databases[key],
-          error: err.message,
-        };
+        for (const k of keys) {
+          results[k] = {
+            status: 'down',
+            database: env.db.databases[k],
+            error: err.message,
+          };
+        }
       }
     })
   );
@@ -97,8 +124,9 @@ async function checkDatabasesHealth() {
 
 async function closeAllDatabases() {
   initialized = false;
+  const uniquePools = Array.from(new Set(Object.values(pools)));
   await Promise.all(
-    Object.values(pools).map(async (pool) => {
+    uniquePools.map(async (pool) => {
       if (pool.connected) {
         await pool.close();
       }

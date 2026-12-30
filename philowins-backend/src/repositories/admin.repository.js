@@ -1,5 +1,10 @@
 const { ensureConnected, sql } = require('../config/database');
 const { SEGMENT_CONFIG } = require('../utils/categoryPrefix');
+const { AppError, NotImplementedFeatureError } = require('../utils/errors');
+const {
+  getBusinessRegistrationByEmail,
+  getSellerProfilePhotoMetaByEmail,
+} = require('./seller.repository');
 
 const APPAREL_SEGMENTS = ['womens', 'mens', 'girls', 'boys'];
 
@@ -101,6 +106,120 @@ async function updateSellerAccountActiveStatus(email, activeStatus) {
   return Number(res.rowsAffected?.[0] || 0);
 }
 
+async function getAllSellerProfilePhotosMetaRaw() {
+  const pool = await ensureConnected('main');
+  try {
+    const res = await pool.request().query(
+      `SELECT
+         SellerEmail,
+         ContentType,
+         FileName,
+         UpdatedOn,
+         DATALENGTH(PhotoData) AS ByteSize
+       FROM dbo.SellerProfilePhotos WITH (NOLOCK)
+       WHERE PhotoData IS NOT NULL
+         AND DATALENGTH(PhotoData) > 0;`
+    );
+    return { tableSupported: true, rows: res.recordset || [] };
+  } catch (err) {
+    if (err?.number === 208) {
+      return { tableSupported: false, rows: [] };
+    }
+    throw err;
+  }
+}
+
+async function getAllBusinessRegistrationsRaw() {
+  const pool = await ensureConnected('main');
+  const baseCols = `
+    BusinessRegistrationID,
+    BusinessName,
+    BusinessRegistrationAddress,
+    OfficeAddress,
+    BusinessType,
+    BusinessRegistrationNumber,
+    GSTIN,
+    BusinessPAN,
+    YearOfEstablishment,
+    BusinessCategory,
+    AccountHolderName,
+    BankName,
+    AccountNumber,
+    IFSCCode,
+    BranchName,
+    CreatedDate,
+    SellerEmail
+  `;
+
+  try {
+    const res = await pool.request().query(
+      `SELECT
+         ${baseCols},
+         ApprovalStatus,
+         RejectionReason,
+         ReviewedDate
+       FROM dbo.BusinessRegistrationDetails WITH (NOLOCK)
+       ORDER BY BusinessRegistrationID DESC;`
+    );
+    return { tableSupported: true, hasApprovalColumns: true, rows: res.recordset || [] };
+  } catch (err) {
+    if (err?.number === 208) {
+      return { tableSupported: false, hasApprovalColumns: false, rows: [] };
+    }
+    if (err?.number !== 207) throw err;
+    const fallbackRes = await pool.request().query(
+      `SELECT ${baseCols}
+       FROM dbo.BusinessRegistrationDetails WITH (NOLOCK)
+       ORDER BY BusinessRegistrationID DESC;`
+    );
+    return { tableSupported: true, hasApprovalColumns: false, rows: fallbackRes.recordset || [] };
+  }
+}
+
+async function updateSellerBusinessApproval(email, { approvalStatus, rejectionReason = null }) {
+  const existing = await getBusinessRegistrationByEmail(email);
+  if (!existing.tableSupported || !existing.hasApprovalColumns) {
+    throw new NotImplementedFeatureError(
+      'Seller Business Approval',
+      'BusinessRegistrationDetails or ApprovalStatus columns do not exist in the active database.'
+    );
+  }
+  if (!existing.record) {
+    throw new AppError(
+      `Seller "${email}" has not submitted Business Registration details yet.`,
+      404,
+      'BUSINESS_REGISTRATION_NOT_FOUND'
+    );
+  }
+
+  const pool = await ensureConnected('main');
+  const nextReason =
+    approvalStatus === 'Approved' || approvalStatus === 'Pending'
+      ? null
+      : rejectionReason
+        ? String(rejectionReason).trim().slice(0, 500)
+        : null;
+
+  const updRes = await pool
+    .request()
+    .input('BusinessRegistrationID', sql.Int, Number(existing.record.BusinessRegistrationID))
+    .input('ApprovalStatus', sql.VarChar(20), approvalStatus)
+    .input('RejectionReason', sql.NVarChar(500), nextReason)
+    .query(
+      `UPDATE dbo.BusinessRegistrationDetails
+       SET ApprovalStatus = @ApprovalStatus,
+           RejectionReason = @RejectionReason,
+           ReviewedDate = GETDATE()
+       WHERE BusinessRegistrationID = @BusinessRegistrationID;`
+    );
+
+  const latest = await getBusinessRegistrationByEmail(email);
+  return {
+    rowsAffected: Number(updRes.rowsAffected?.[0] || 0),
+    latest,
+  };
+}
+
 async function getProductAggregatesByOwner() {
   const [mainPool, elecPool] = await Promise.all([
     ensureConnected('main'),
@@ -188,8 +307,8 @@ async function getGlobalDashboardData({ period = 'daily', fromDate = null, toDat
     period === 'monthly'
       ? 'CONVERT(varchar(7), CreatedOn, 23)'
       : period === 'weekly'
-      ? 'CONVERT(varchar(10), DATEADD(week, DATEDIFF(week, 0, CreatedOn), 0), 23)'
-      : 'CONVERT(varchar(10), CreatedOn, 23)';
+        ? 'CONVERT(varchar(10), DATEADD(week, DATEDIFF(week, 0, CreatedOn), 0), 23)'
+        : 'CONVERT(varchar(10), CreatedOn, 23)';
 
   const [mainRes, elecCountsRes, cartRes] = await Promise.all([
     mainPool.request().query(
@@ -625,6 +744,128 @@ async function setAdminProductActive(segmentCfg, categoryId, isActive) {
   return Number(res.rowsAffected?.[0] || 0);
 }
 
+async function getAllProductApprovalsRaw() {
+  const pool = await ensureConnected('main');
+  try {
+    const res = await pool.request().query(
+      `SELECT ProductApprovalID, CategoryID, ProductSegment, SellerEmail,
+              ApprovalStatus, SubmissionType, RejectionReason,
+              SubmittedDate, ReviewedBy, ReviewedDate
+       FROM dbo.ProductApprovals WITH (NOLOCK)
+       ORDER BY SubmittedDate DESC, ProductApprovalID DESC;`
+    );
+    return { tableSupported: true, rows: res.recordset || [] };
+  } catch (err) {
+    if (err?.number === 208) {
+      return { tableSupported: false, rows: [] };
+    }
+    throw err;
+  }
+}
+
+async function getProductApprovalByCategoryId(categoryId) {
+  const pool = await ensureConnected('main');
+  const cleanId = String(categoryId || '').trim().slice(0, 100);
+  if (!cleanId) return { tableSupported: true, record: null };
+  try {
+    const res = await pool
+      .request()
+      .input('CategoryID', sql.VarChar(100), cleanId)
+      .query(
+        `SELECT TOP 1
+           ProductApprovalID, CategoryID, ProductSegment, SellerEmail,
+           ApprovalStatus, SubmissionType, RejectionReason,
+           SubmittedDate, ReviewedBy, ReviewedDate
+         FROM dbo.ProductApprovals WITH (NOLOCK)
+         WHERE UPPER(LTRIM(RTRIM(CategoryID))) = UPPER(LTRIM(RTRIM(@CategoryID)));`
+      );
+    return { tableSupported: true, record: res.recordset?.[0] || null };
+  } catch (err) {
+    if (err?.number === 208) {
+      return { tableSupported: false, record: null };
+    }
+    throw err;
+  }
+}
+
+async function updateProductApprovalDecision(
+  categoryId,
+  { segment, sellerEmail = '', approvalStatus, rejectionReason = null, reviewedBy = 'admin' }
+) {
+  const pool = await ensureConnected('main');
+  const cleanId = String(categoryId || '').trim().slice(0, 100);
+  const cleanSeg = String(segment || '').trim().toLowerCase().slice(0, 20);
+  const cleanEmail = String(sellerEmail || '').trim().slice(0, 100);
+  const cleanReviewer = String(reviewedBy || 'admin').trim().slice(0, 100) || 'admin';
+  const nextReason =
+    approvalStatus === 'Approved' || approvalStatus === 'Pending'
+      ? null
+      : rejectionReason
+        ? String(rejectionReason).trim().slice(0, 500)
+        : null;
+  const setReviewStamp = approvalStatus !== 'Pending';
+
+  try {
+    const res = await pool
+      .request()
+      .input('CategoryID', sql.VarChar(100), cleanId)
+      .input('ProductSegment', sql.VarChar(20), cleanSeg)
+      .input('SellerEmail', sql.VarChar(100), cleanEmail)
+      .input('ApprovalStatus', sql.VarChar(20), approvalStatus)
+      .input('RejectionReason', sql.NVarChar(500), nextReason)
+      .input('ReviewedBy', sql.VarChar(100), setReviewStamp ? cleanReviewer : null)
+      .input('SetReviewStamp', sql.Bit, setReviewStamp ? 1 : 0)
+      .query(
+        `IF EXISTS (
+           SELECT 1 FROM dbo.ProductApprovals WITH (UPDLOCK, HOLDLOCK)
+           WHERE UPPER(LTRIM(RTRIM(CategoryID))) = UPPER(LTRIM(RTRIM(@CategoryID)))
+         )
+         BEGIN
+           UPDATE dbo.ProductApprovals
+           SET ApprovalStatus = @ApprovalStatus,
+               RejectionReason = @RejectionReason,
+               ReviewedBy = CASE WHEN @SetReviewStamp = 1 THEN @ReviewedBy ELSE NULL END,
+               ReviewedDate = CASE WHEN @SetReviewStamp = 1 THEN SYSUTCDATETIME() ELSE NULL END
+           WHERE UPPER(LTRIM(RTRIM(CategoryID))) = UPPER(LTRIM(RTRIM(@CategoryID)));
+         END
+         ELSE
+         BEGIN
+           INSERT INTO dbo.ProductApprovals (
+             CategoryID, ProductSegment, SellerEmail,
+             ApprovalStatus, SubmissionType, RejectionReason,
+             SubmittedDate, ReviewedBy, ReviewedDate
+           )
+           VALUES (
+             @CategoryID, @ProductSegment, @SellerEmail,
+             @ApprovalStatus, 'AdminModerated', @RejectionReason,
+             SYSUTCDATETIME(),
+             CASE WHEN @SetReviewStamp = 1 THEN @ReviewedBy ELSE NULL END,
+             CASE WHEN @SetReviewStamp = 1 THEN SYSUTCDATETIME() ELSE NULL END
+           );
+         END
+
+         SELECT TOP 1
+           ProductApprovalID, CategoryID, ProductSegment, SellerEmail,
+           ApprovalStatus, SubmissionType, RejectionReason,
+           SubmittedDate, ReviewedBy, ReviewedDate
+         FROM dbo.ProductApprovals WITH (NOLOCK)
+         WHERE UPPER(LTRIM(RTRIM(CategoryID))) = UPPER(LTRIM(RTRIM(@CategoryID)));`
+      );
+    return {
+      updated: true,
+      record: res.recordset?.[0] || null,
+    };
+  } catch (err) {
+    if (err?.number === 208) {
+      throw new NotImplementedFeatureError(
+        'Product Approval Moderation',
+        'dbo.ProductApprovals table does not exist in __________01Philowins yet.'
+      );
+    }
+    throw err;
+  }
+}
+
 async function getRatingSummariesForIds(categoryIds) {
   if (!categoryIds.length) return new Map();
   const pool = await ensureConnected('main');
@@ -862,8 +1103,8 @@ async function listGlobalOrdersPaged({
            SUM(CASE WHEN PackingStatus = 'Packed' THEN 1 ELSE 0 END) AS PackedLines,
            SUM(CASE WHEN ISNULL(PackingStatus, '') <> 'Packed' THEN 1 ELSE 0 END) AS NotPackedLines
          FROM dbo.OrderPaymentsConfirmation WITH (NOLOCK)
-         WHERE (@FromDate IS NULL OR CAST(CreatedOn AS DATE) >= CONVERT(DATE, @FromDate, 23))
-           AND (@ToDate IS NULL OR CAST(CreatedOn AS DATE) <= CONVERT(DATE, @ToDate, 23))
+         WHERE (@FromDate IS NULL OR CreatedOn >= CONVERT(DATETIME2, @FromDate, 23))
+           AND (@ToDate IS NULL OR CreatedOn < DATEADD(DAY, 1, CONVERT(DATETIME2, @ToDate, 23)))
          GROUP BY OrderId
          ${havingClause}
        )
@@ -893,8 +1134,8 @@ async function listGlobalOrdersPaged({
         `SELECT COUNT_BIG(1) AS TotalRecords FROM (
            SELECT OrderId
            FROM dbo.OrderPaymentsConfirmation WITH (NOLOCK)
-           WHERE (@FromDate IS NULL OR CAST(CreatedOn AS DATE) >= CONVERT(DATE, @FromDate, 23))
-             AND (@ToDate IS NULL OR CAST(CreatedOn AS DATE) <= CONVERT(DATE, @ToDate, 23))
+           WHERE (@FromDate IS NULL OR CreatedOn >= CONVERT(DATETIME2, @FromDate, 23))
+             AND (@ToDate IS NULL OR CreatedOn < DATEADD(DAY, 1, CONVERT(DATETIME2, @ToDate, 23)))
            GROUP BY OrderId
            ${havingClause}
          ) X;`
@@ -1063,8 +1304,8 @@ async function listPaymentsPaged({
     WHERE (@Status = 'all' OR PaymentStatus = @Status)
       AND (@PaymentMode IS NULL OR ISNULL(PaymentMode, '') = @PaymentMode)
       AND (@SellerEmail IS NULL OR LOWER(LTRIM(RTRIM(ISNULL(ProductOwnerEmailId, '')))) IN (@SellerEmail, @SellerEmail25))
-      AND (@FromDate IS NULL OR CAST(CreatedOn AS DATE) >= CONVERT(DATE, @FromDate, 23))
-      AND (@ToDate IS NULL OR CAST(CreatedOn AS DATE) <= CONVERT(DATE, @ToDate, 23))
+      AND (@FromDate IS NULL OR CreatedOn >= CONVERT(DATETIME2, @FromDate, 23))
+      AND (@ToDate IS NULL OR CreatedOn < DATEADD(DAY, 1, CONVERT(DATETIME2, @ToDate, 23)))
       AND (@SearchPattern IS NULL OR (
         OrderId LIKE @SearchPattern OR
         ISNULL(ProductId, '') LIKE @SearchPattern OR
@@ -1133,8 +1374,8 @@ async function listPaymentsPaged({
                SUM(ISNULL(Amount, 0)) + MAX(ISNULL(TRY_CONVERT(DECIMAL(18, 2), TotalDeliveryCharges), 0))
              ) AS OrderTotal
            FROM dbo.OrderPaymentsConfirmation WITH (NOLOCK)
-           WHERE (@FromDate IS NULL OR CAST(CreatedOn AS DATE) >= CONVERT(DATE, @FromDate, 23))
-             AND (@ToDate IS NULL OR CAST(CreatedOn AS DATE) <= CONVERT(DATE, @ToDate, 23))
+           WHERE (@FromDate IS NULL OR CreatedOn >= CONVERT(DATETIME2, @FromDate, 23))
+             AND (@ToDate IS NULL OR CreatedOn < DATEADD(DAY, 1, CONVERT(DATETIME2, @ToDate, 23)))
              AND (@SellerEmail IS NULL OR LOWER(LTRIM(RTRIM(ISNULL(ProductOwnerEmailId, '')))) IN (@SellerEmail, @SellerEmail25))
            GROUP BY OrderId
          )
@@ -1210,8 +1451,8 @@ async function getEarningsBreakdownRaw({ fromDate = null, toDate = null, sellerE
            SUM(CASE WHEN PaymentStatus = 'ACTIVE' THEN ISNULL(Amount, 0) ELSE 0 END) AS LegacyActiveSales,
            SUM(CASE WHEN PaymentStatus = 'Pending' THEN ISNULL(Amount, 0) ELSE 0 END) AS PendingSales
          FROM dbo.OrderPaymentsConfirmation WITH (NOLOCK)
-         WHERE (@FromDate IS NULL OR CAST(CreatedOn AS DATE) >= CONVERT(DATE, @FromDate, 23))
-           AND (@ToDate IS NULL OR CAST(CreatedOn AS DATE) <= CONVERT(DATE, @ToDate, 23))
+         WHERE (@FromDate IS NULL OR CreatedOn >= CONVERT(DATETIME2, @FromDate, 23))
+           AND (@ToDate IS NULL OR CreatedOn < DATEADD(DAY, 1, CONVERT(DATETIME2, @ToDate, 23)))
            AND (@SellerEmail IS NULL OR LOWER(LTRIM(RTRIM(ISNULL(ProductOwnerEmailId, '')))) IN (LOWER(@SellerEmail), LOWER(@SellerEmail25)))
          GROUP BY CONVERT(varchar(7), CreatedOn, 23), LOWER(LTRIM(RTRIM(ISNULL(ProductOwnerEmailId, ''))))
          ORDER BY MonthKey DESC, PaidGrossSales DESC;`
@@ -1229,8 +1470,8 @@ async function getEarningsBreakdownRaw({ fromDate = null, toDate = null, sellerE
            COUNT(DISTINCT OrderId) AS OrdersCount,
            SUM(ISNULL(Amount, 0)) AS LineAmount
          FROM dbo.OrderPaymentsConfirmation WITH (NOLOCK)
-         WHERE (@FromDate IS NULL OR CAST(CreatedOn AS DATE) >= CONVERT(DATE, @FromDate, 23))
-           AND (@ToDate IS NULL OR CAST(CreatedOn AS DATE) <= CONVERT(DATE, @ToDate, 23))
+         WHERE (@FromDate IS NULL OR CreatedOn >= CONVERT(DATETIME2, @FromDate, 23))
+           AND (@ToDate IS NULL OR CreatedOn < DATEADD(DAY, 1, CONVERT(DATETIME2, @ToDate, 23)))
            AND (@SellerEmail IS NULL OR LOWER(LTRIM(RTRIM(ISNULL(ProductOwnerEmailId, '')))) IN (LOWER(@SellerEmail), LOWER(@SellerEmail25)))
          GROUP BY ISNULL(NULLIF(LTRIM(RTRIM(PaymentMode)), ''), 'UNKNOWN'), PaymentStatus
          ORDER BY LineAmount DESC;`
@@ -1295,7 +1536,7 @@ async function getNotificationsSignalsRaw() {
        SELECT TOP 6 CategoryID, ProductName, OwnerEmailId, ${APPAREL_STOCK_EXPR} AS TotalStock, 'boys' AS Seg FROM dbo.InsertProductListforMalesKids WITH (NOLOCK) WHERE ISNULL(IsActive,'') = 'Yes' AND ${APPAREL_STOCK_EXPR} <= 5;`
     ),
     cartPool.request().query(
-      `SELECT TOP 8 OrderId, CreatedOn, PaymentStatus, PackingStatus, DeliveryCustomerName, CustomerPhone, ProductOwnerEmailId, Amount, TotalAmount
+      `SELECT TOP 8 OrderId, CreatedOn, PaymentMode, PaymentStatus, PackingStatus, DeliveryCustomerName, CustomerPhone, ProductOwnerEmailId, Amount, TotalAmount
        FROM dbo.OrderPaymentsConfirmation WITH (NOLOCK)
        WHERE PaymentStatus IN ('PAID', 'Pending')
        ORDER BY CreatedOn DESC, Id DESC;`
@@ -1341,12 +1582,20 @@ module.exports = {
   getAllSellersRaw,
   getSellerByEmailRaw,
   updateSellerAccountActiveStatus,
+  getAllBusinessRegistrationsRaw,
+  getAllSellerProfilePhotosMetaRaw,
+  getBusinessRegistrationByEmail,
+  getSellerProfilePhotoMetaByEmail,
+  updateSellerBusinessApproval,
   getProductAggregatesByOwner,
   getOrderAggregatesByOwner,
   getGlobalDashboardData,
   listGlobalProductsPaged,
   getAdminProductDetailRaw,
   setAdminProductActive,
+  getAllProductApprovalsRaw,
+  getProductApprovalByCategoryId,
+  updateProductApprovalDecision,
   getRatingSummariesForIds,
   listProductRatingsPaged,
   getCategoriesOverviewRaw,

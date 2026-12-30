@@ -13,6 +13,7 @@ import { SellerProductsScreen } from '../screens/seller/SellerProductsScreen';
 import { AddProductScreen } from '../screens/seller/AddProductScreen';
 import { SellerOrdersScreen, type OrderPageMode } from '../screens/seller/SellerOrdersScreen';
 import { SellerAccountScreen } from '../screens/seller/SellerAccountScreen';
+import { SellerBusinessRegistrationScreen } from '../screens/seller/SellerBusinessRegistrationScreen';
 
 export type SellerTabParamList = {
   SellerDashboardTab: undefined;
@@ -95,7 +96,7 @@ const SellerPortalTabs: React.FC = () => {
 };
 
 export const SellerNavigator: React.FC = () => {
-  const { user, loading } = useAuth();
+  const { user, approvalStatus, loading } = useAuth();
 
   if (loading) {
     return (
@@ -107,7 +108,13 @@ export const SellerNavigator: React.FC = () => {
 
   return (
     <NavigationContainer>
-      {user?.role === 'seller' ? <SellerPortalTabs /> : <SellerAuthScreen />}
+      {user?.role !== 'seller' ? (
+        <SellerAuthScreen />
+      ) : approvalStatus === 'Approved' ? (
+        <SellerPortalTabs />
+      ) : (
+        <SellerBusinessRegistrationScreen />
+      )}
     </NavigationContainer>
   );
 };

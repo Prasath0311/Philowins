@@ -1,9 +1,11 @@
 const { ordersService } = require('../services/orders.service');
+const { adminService } = require('../services/admin.service');
 
 const ordersController = {
   checkout: async (req, res, next) => {
     try {
       const data = await ordersService.checkout(req.user, req.body);
+      adminService.clearCache?.();
       res.status(201).json({ success: true, data });
     } catch (err) {
       next(err);
@@ -13,6 +15,7 @@ const ordersController = {
   confirmPayment: async (req, res, next) => {
     try {
       const data = await ordersService.confirmPayment(req.user, req.params.orderId, req.body);
+      adminService.clearCache?.();
       res.status(200).json({ success: true, data });
     } catch (err) {
       next(err);

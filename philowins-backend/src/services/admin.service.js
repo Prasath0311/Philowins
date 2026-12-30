@@ -9,7 +9,10 @@ const {
 } = require('../config/homePromotions');
 const { AppError, NotImplementedFeatureError } = require('../utils/errors');
 const { resolveSegmentByCategoryId, resolveSegmentByName } = require('../utils/categoryPrefix');
-const { buildProductImagePath } = require('../utils/imageMime');
+const { buildProductImagePath, buildSellerProfilePhotoPath } = require('../utils/imageMime');
+const { formatPaymentDisplayStatus } = require('../utils/paymentDisplay');
+const { normalizeApprovalStatus, normalizeBusinessRegistration, resolveSellerApprovalState } = require('../utils/sellerBusiness');
+const { resolveProductApprovalState, canActivateProductForApprovalState } = require('../utils/productApproval');
 const adminRepository = require('../repositories/admin.repository');
 const { productsService } = require('./products.service');
 const { normalizeOrderRow } = require('./orders.service');
@@ -162,9 +165,27 @@ function createAdminService({
   checkHealth = checkDatabasesHealth,
   rulesStore = platformRulesStore,
 } = {}) {
-  const ADMIN_CACHE_TTL_MS = 15000;
+  const ADMIN_CACHE_TTL_MS = 45000;
+  const ADMIN_RAW_TTL_MS = 90000;
   const adminCache = new Map();
   const adminInFlight = new Map();
+
+  const getProductAggregatesCached = () =>
+    cached('raw:prodAggs', () => repo.getProductAggregatesByOwner(), ADMIN_RAW_TTL_MS);
+  const getOrderAggregatesCached = ({ fromDate = null, toDate = null } = {}) => {
+    if (!fromDate && !toDate) {
+      return cached('raw:orderAggs:all', () => repo.getOrderAggregatesByOwner({}), ADMIN_RAW_TTL_MS);
+    }
+    return cached(
+      `raw:orderAggs:${fromDate || ''}:${toDate || ''}`,
+      () => repo.getOrderAggregatesByOwner({ fromDate, toDate }),
+      ADMIN_CACHE_TTL_MS
+    );
+  };
+  const getCustomersOverviewCached = () =>
+    cached('raw:customersOverview', () => repo.getCustomersOverviewData(), ADMIN_RAW_TTL_MS);
+  const getRawDashboardDailyCached = () =>
+    cached('raw:dash:daily', () => repo.getGlobalDashboardData({ period: 'daily' }), ADMIN_CACHE_TTL_MS);
 
   const cached = async (key, fn, ttlMs = ADMIN_CACHE_TTL_MS) => {
     const now = Date.now();
@@ -194,6 +215,94 @@ function createAdminService({
 
   const getAllSellersCached = () => cached('raw:allSellers', () => repo.getAllSellersRaw());
 
+  const getBusinessRegistrationMap = () =>
+    cached('raw:allBusinessRegs', async () => {
+      if (typeof repo.getAllBusinessRegistrationsRaw !== 'function') {
+        return { tableSupported: false, hasApprovalColumns: false, byEmail: new Map() };
+      }
+      const raw = await repo.getAllBusinessRegistrationsRaw();
+      const byEmail = new Map();
+      for (const row of raw.rows || []) {
+        const key = String(row.SellerEmail || '').trim().toLowerCase();
+        if (!key || byEmail.has(key)) continue;
+        byEmail.set(key, normalizeBusinessRegistration(row, raw.hasApprovalColumns));
+      }
+      return {
+        tableSupported: Boolean(raw.tableSupported),
+        hasApprovalColumns: Boolean(raw.hasApprovalColumns),
+        byEmail,
+      };
+    });
+
+  const getProfilePhotoMap = () =>
+    cached('raw:allSellerPhotos', async () => {
+      if (typeof repo.getAllSellerProfilePhotosMetaRaw !== 'function') {
+        return { tableSupported: false, byEmail: new Map() };
+      }
+      const raw = await repo.getAllSellerProfilePhotosMetaRaw();
+      const byEmail = new Map();
+      for (const row of raw.rows || []) {
+        const key = String(row.SellerEmail || '').trim().toLowerCase();
+        if (!key || byEmail.has(key)) continue;
+        byEmail.set(key, {
+          fileName: row.FileName || null,
+          contentType: row.ContentType || null,
+          updatedOn: row.UpdatedOn ? new Date(row.UpdatedOn).toISOString() : null,
+          byteSize: Number(row.ByteSize || 0),
+        });
+      }
+      return {
+        tableSupported: Boolean(raw.tableSupported),
+        byEmail,
+      };
+    });
+
+  const getProductApprovalsMap = () =>
+    cached('raw:allProductApprovals', async () => {
+      if (typeof repo.getAllProductApprovalsRaw !== 'function') {
+        return { tableSupported: false, byCategoryId: new Map(), rows: [] };
+      }
+      const raw = await repo.getAllProductApprovalsRaw();
+      const byCategoryId = new Map();
+      for (const row of raw.rows || []) {
+        const key = String(row.CategoryID || '').trim().toUpperCase();
+        if (!key || byCategoryId.has(key)) continue;
+        byCategoryId.set(key, row);
+      }
+      return {
+        tableSupported: Boolean(raw.tableSupported),
+        byCategoryId,
+        rows: raw.rows || [],
+      };
+    });
+
+  const buildAdminSellerPhotoFields = (sellerId, photoMeta) => {
+    const rawRecord =
+      photoMeta && typeof photoMeta === 'object' && 'record' in photoMeta
+        ? photoMeta.record
+        : photoMeta || null;
+    const hasProfilePhoto = Boolean(
+      rawRecord && Number(rawRecord.byteSize ?? rawRecord.ByteSize ?? 1) > 0
+    );
+    const updatedRaw = rawRecord?.updatedOn ?? rawRecord?.UpdatedOn ?? null;
+    const profilePhotoUpdatedAt = updatedRaw ? new Date(updatedRaw).toISOString() : null;
+    const profilePhotoUrl =
+      hasProfilePhoto && sellerId
+        ? buildSellerProfilePhotoPath(sellerId, profilePhotoUpdatedAt)
+        : null;
+    return {
+      hasProfilePhoto,
+      profilePhotoUrl,
+      profilePhotoUpdatedAt,
+      profilePhotoFileName: hasProfilePhoto
+        ? rawRecord?.fileName ?? rawRecord?.FileName ?? null
+        : null,
+      profilePhotoContentType: hasProfilePhoto
+        ? rawRecord?.contentType ?? rawRecord?.ContentType ?? null
+        : null,
+    };
+  };
+
   const summarizeOrderPacking = (packedLines, notPackedLines) => {
     if (packedLines > 0 && notPackedLines === 0) return 'Packed';
     if (packedLines > 0 && notPackedLines > 0) return 'Partially Packed';
@@ -221,8 +330,8 @@ function createAdminService({
         databaseSchemaPreserved: true,
         modules: [
           { key: 'dashboard', label: 'Dashboard', status: 'live', note: 'Live sales, orders, sellers, customers, and catalog metrics.' },
-          { key: 'sellers', label: 'Seller Management', status: 'partial', note: 'Seller directory, profiles, sales summary, and account activation/suspension controls.' },
-          { key: 'products', label: 'Product Management', status: 'partial', note: 'Marketplace-wide catalog search, stock alerts, customer reviews, and listing visibility toggle.' },
+          { key: 'sellers', label: 'Seller Management', status: 'live', note: 'Seller directory, Business & Bank KYC review/approval, profiles, sales summary, and suspension controls.' },
+          { key: 'products', label: 'Product Management', status: 'live', note: 'Marketplace-wide catalog monitor, Product Pre-Approval queue, stock alerts, customer reviews, and listing visibility control.' },
           { key: 'categories', label: 'Category Management', status: 'read_only', note: 'Live category tree, SKU distribution, and product attribute filters.' },
           { key: 'orders', label: 'Order Management', status: 'partial', note: 'Order-grouped view with customer delivery info and per-seller packing breakdown.' },
           { key: 'customers', label: 'Customer Management', status: 'live', note: 'Customer directory, saved addresses, and purchase history.' },
@@ -274,23 +383,42 @@ function createAdminService({
     async getDashboard({ period = 'daily', fromDate, toDate } = {}) {
       const cacheKey = `dashboard:${period}:${fromDate || ''}:${toDate || ''}`;
       return cached(cacheKey, async () => {
-      const [raw, sellers, prodAggs, orderAggs] = await Promise.all([
+      const [raw, sellers, prodAggs, orderAggs, bizMap, photoMap, prodApprovalMap] = await Promise.all([
         repo.getGlobalDashboardData({ period, fromDate, toDate }),
         getAllSellersCached(),
         repo.getProductAggregatesByOwner(),
         repo.getOrderAggregatesByOwner({ fromDate, toDate }),
+        getBusinessRegistrationMap(),
+        getProfilePhotoMap(),
+        getProductApprovalsMap(),
       ]);
 
       const resolveEmail = buildSellerResolver(sellers);
       const sellerMap = new Map();
+      let pendingSellerApprovals = bizMap.tableSupported ? 0 : null;
       for (const s of sellers) {
         const key = String(s.Emailid || '').trim().toLowerCase();
+        const biz = bizMap.byEmail.get(key) || null;
+        const photoFields = buildAdminSellerPhotoFields(s.id, photoMap.byEmail.get(key) || null);
+        const appStatus = normalizeApprovalStatus(
+          biz?.approvalStatus,
+          Boolean(biz),
+          bizMap.tableSupported,
+          bizMap.hasApprovalColumns
+        );
+        if (bizMap.tableSupported && appStatus === 'Pending') {
+          pendingSellerApprovals += 1;
+        }
         sellerMap.set(key, {
           id: s.id,
           userName: s.UserName || '',
           email: s.Emailid || '',
           mobile: s.Mobile || '',
           activeStatus: s.ActiveStatus || 'INACTIVE',
+          businessName: biz?.businessName || null,
+          approvalStatus: appStatus,
+          hasProfilePhoto: photoFields.hasProfilePhoto,
+          profilePhotoUrl: photoFields.profilePhotoUrl,
           createdAt: s.Acc_CreatedDate || '',
           activeProducts: 0,
           totalProducts: 0,
@@ -378,14 +506,17 @@ function createAdminService({
       );
 
       const activities = [
-        ...(raw.recentOrders || []).map((o) => ({
-          id: `order-${o.OrderId}`,
-          kind: 'order',
-          title: `Order ${o.OrderId} (${o.PaymentStatus})`,
-          subtitle: `${o.DeliveryCustomerName || o.CustomerPhone || 'Customer'} · ${o.ItemCount} item(s) · ₹${Number(o.OrderTotal || 0).toFixed(0)}`,
-          timestamp: o.CreatedOn,
-          status: o.PaymentStatus,
-        })),
+        ...(raw.recentOrders || []).map((o) => {
+          const payDisplay = formatPaymentDisplayStatus(o.PaymentStatus, o.PaymentMode);
+          return {
+            id: `order-${o.OrderId}`,
+            kind: 'order',
+            title: `Order ${o.OrderId} (${payDisplay})`,
+            subtitle: `${o.DeliveryCustomerName || o.CustomerPhone || 'Customer'} · ${o.ItemCount} item(s) · ₹${Number(o.OrderTotal || 0).toFixed(0)}`,
+            timestamp: o.CreatedOn,
+            status: payDisplay,
+          };
+        }),
         ...(raw.recentSellers || []).map((s) => ({
           id: `seller-${s.id}`,
           kind: 'seller',
@@ -410,6 +541,19 @@ function createAdminService({
           timestamp: r.CreatedDate,
           status: `${r.RatingValue}★`,
         })),
+        ...(prodApprovalMap.tableSupported
+          ? prodApprovalMap.rows
+              .filter((r) => resolveProductApprovalState(r, true).approvalStatus === 'Pending')
+              .slice(0, 5)
+              .map((r) => ({
+                id: `prod-approval-${r.CategoryID}`,
+                kind: 'product',
+                title: `Product ${r.CategoryID} (${r.SubmissionType || 'New'})`,
+                subtitle: `${r.ProductSegment || 'catalog'} · ${r.SellerEmail || 'Seller'} awaiting approval`,
+                timestamp: r.SubmittedDate,
+                status: 'Pending',
+              }))
+          : []),
       ]
         .sort((a, b) => parseTimestamp(b.timestamp) - parseTimestamp(a.timestamp))
         .slice(0, 12);
@@ -431,6 +575,17 @@ function createAdminService({
       const paidItemSalesNum = Number(os.PaidItemSales || 0);
       const estimatedCommission =
         commissionPct > 0 ? Math.round((paidItemSalesNum * commissionPct) / 100 * 100) / 100 : null;
+
+      const pendingProductApprovals = prodApprovalMap.tableSupported
+        ? prodApprovalMap.rows.filter(
+            (r) => resolveProductApprovalState(r, true).approvalStatus === 'Pending'
+          ).length
+        : null;
+      const rejectedProductApprovals = prodApprovalMap.tableSupported
+        ? prodApprovalMap.rows.filter(
+            (r) => resolveProductApprovalState(r, true).approvalStatus === 'Rejected'
+          ).length
+        : null;
 
       return {
         period,
@@ -458,8 +613,9 @@ function createAdminService({
           activeCartLines: Number(cs.ActiveCartLines || 0),
           activeCartUnits: Number(cs.ActiveCartUnits || 0),
           ...totals,
-          pendingSellerApprovals: null,
-          pendingProductApprovals: null,
+          pendingSellerApprovals,
+          pendingProductApprovals,
+          rejectedProductApprovals,
           totalPlatformCommission: estimatedCommission,
           pendingSellerPayouts: null,
         },
@@ -491,10 +647,12 @@ function createAdminService({
     async listSellers({ status = 'all', search = '', sortBy = 'newest', pageIndex = 1, pageSize = 20 } = {}) {
       const cacheKey = `sellers:${status}:${search}:${sortBy}:${pageIndex}:${pageSize}`;
       return cached(cacheKey, async () => {
-      const [sellers, prodAggs, orderAggs] = await Promise.all([
+      const [sellers, prodAggs, orderAggs, bizMap, photoMap] = await Promise.all([
         getAllSellersCached(),
-        repo.getProductAggregatesByOwner(),
-        repo.getOrderAggregatesByOwner(),
+        getProductAggregatesCached(),
+        getOrderAggregatesCached(),
+        getBusinessRegistrationMap(),
+        getProfilePhotoMap(),
       ]);
 
       const resolveEmail = buildSellerResolver(sellers);
@@ -537,6 +695,14 @@ function createAdminService({
         const prod = prodByOwner.get(key) || emptySellerProductBucket();
         const ord = ordByOwner.get(key) || emptySellerOrderBucket();
         const activeStatus = String(s.ActiveStatus || 'INACTIVE').toUpperCase();
+        const biz = bizMap.byEmail.get(key) || null;
+        const photoFields = buildAdminSellerPhotoFields(s.id, photoMap.byEmail.get(key) || null);
+        const approvalStatus = normalizeApprovalStatus(
+          biz?.approvalStatus,
+          Boolean(biz),
+          bizMap.tableSupported,
+          bizMap.hasApprovalColumns
+        );
         return {
           id: s.id,
           userName: s.UserName || '',
@@ -544,15 +710,53 @@ function createAdminService({
           mobile: s.Mobile || '',
           registrationDate: s.Acc_CreatedDate || '',
           activeStatus,
-          businessName: null, // Missing in DB01
+          ...photoFields,
+          businessRegistrationId: biz?.businessRegistrationId || null,
+          businessName: biz?.businessName || null,
+          businessType: biz?.businessType || null,
+          businessCategory: biz?.businessCategory || null,
+          businessPAN: biz?.businessPAN || null,
+          gstin: biz?.gstin || null,
+          bankName: biz?.bankName || null,
+          approvalStatus,
+          rejectionReason: biz?.rejectionReason || null,
+          businessSubmittedAt: biz?.createdDate || null,
+          reviewedDate: biz?.reviewedDate || null,
           products: prod,
           orders: ord,
           netEarnings: null, // Requires commission & deduction rules
         };
       });
 
+      const summary = {
+        total: items.length,
+        active: items.filter((s) => s.activeStatus === 'ACTIVE').length,
+        inactive: items.filter((s) => s.activeStatus !== 'ACTIVE').length,
+        pendingApprovals: bizMap.tableSupported
+          ? items.filter((s) => s.approvalStatus === 'Pending').length
+          : null,
+        approvedCount: bizMap.tableSupported
+          ? items.filter((s) => s.approvalStatus === 'Approved').length
+          : null,
+        rejectedCount: bizMap.tableSupported
+          ? items.filter((s) => s.approvalStatus === 'Rejected').length
+          : null,
+        notSubmittedCount: bizMap.tableSupported
+          ? items.filter((s) => s.approvalStatus === 'NOT_SUBMITTED').length
+          : null,
+        suspendedCount: bizMap.tableSupported
+          ? items.filter((s) => s.approvalStatus === 'Suspended').length
+          : null,
+        businessTableSupported: bizMap.tableSupported,
+      };
+
       if (status === 'active') items = items.filter((s) => s.activeStatus === 'ACTIVE');
       else if (status === 'inactive') items = items.filter((s) => s.activeStatus !== 'ACTIVE');
+      else if (status === 'pending_approval') items = items.filter((s) => s.approvalStatus === 'Pending');
+      else if (status === 'approved') items = items.filter((s) => s.approvalStatus === 'Approved');
+      else if (status === 'rejected') items = items.filter((s) => s.approvalStatus === 'Rejected');
+      else if (status === 'not_submitted') items = items.filter((s) => s.approvalStatus === 'NOT_SUBMITTED');
+      else if (status === 'suspended') items = items.filter((s) => s.approvalStatus === 'Suspended');
 
       if (q) {
         items = items.filter(
@@ -560,7 +764,11 @@ function createAdminService({
             String(s.id).includes(q) ||
             s.userName.toLowerCase().includes(q) ||
             s.email.toLowerCase().includes(q) ||
-            s.mobile.toLowerCase().includes(q)
+            s.mobile.toLowerCase().includes(q) ||
+            String(s.businessName || '').toLowerCase().includes(q) ||
+            String(s.businessType || '').toLowerCase().includes(q) ||
+            String(s.businessPAN || '').toLowerCase().includes(q) ||
+            String(s.gstin || '').toLowerCase().includes(q)
         );
       }
 
@@ -572,13 +780,6 @@ function createAdminService({
         if (sortBy === 'name_asc') return a.userName.localeCompare(b.userName);
         return b.id - a.id;
       });
-
-      const summary = {
-        total: sellers.length,
-        active: sellers.filter((s) => String(s.ActiveStatus || '').toUpperCase() === 'ACTIVE').length,
-        inactive: sellers.filter((s) => String(s.ActiveStatus || '').toUpperCase() !== 'ACTIVE').length,
-        pendingApprovals: null,
-      };
 
       const totalRecords = items.length;
       const start = (pageIndex - 1) * pageSize;
@@ -597,16 +798,52 @@ function createAdminService({
     },
 
     async getSellerDetail(email) {
-      const [seller, prodAggs, orderAggs, earningsRaw, allSellers] = await Promise.all([
+      const [seller, prodAggs, orderAggs, earningsRaw, allSellers, regDirect, photoDirect] = await Promise.all([
         repo.getSellerByEmailRaw(email),
         repo.getProductAggregatesByOwner(),
         repo.getOrderAggregatesByOwner(),
         repo.getEarningsBreakdownRaw({ sellerEmail: email }),
         getAllSellersCached(),
+        typeof repo.getBusinessRegistrationByEmail === 'function'
+          ? repo.getBusinessRegistrationByEmail(email)
+          : Promise.resolve(null),
+        typeof repo.getSellerProfilePhotoMetaByEmail === 'function'
+          ? repo.getSellerProfilePhotoMetaByEmail(email)
+          : Promise.resolve(null),
       ]);
 
       if (!seller) {
         throw new AppError(`Seller "${email}" was not found.`, 404, 'SELLER_NOT_FOUND');
+      }
+
+      let resolvedPhotoInput = photoDirect;
+      if (!resolvedPhotoInput) {
+        const photoMap = await getProfilePhotoMap();
+        const key = String(seller.Emailid || email).trim().toLowerCase();
+        resolvedPhotoInput = photoMap.byEmail.get(key) || null;
+      }
+      const photoFields = buildAdminSellerPhotoFields(seller.id, resolvedPhotoInput);
+
+      let bizState;
+      if (regDirect) {
+        bizState = resolveSellerApprovalState(regDirect);
+      } else {
+        const bizMap = await getBusinessRegistrationMap();
+        const key = String(seller.Emailid || email).trim().toLowerCase();
+        const rec = bizMap.byEmail.get(key) || null;
+        bizState = {
+          tableSupported: bizMap.tableSupported,
+          hasApprovalColumns: bizMap.hasApprovalColumns,
+          businessRegistration: rec,
+          approvalStatus: normalizeApprovalStatus(
+            rec?.approvalStatus,
+            Boolean(rec),
+            bizMap.tableSupported,
+            bizMap.hasApprovalColumns
+          ),
+          rejectionReason: rec?.rejectionReason || null,
+          reviewedDate: rec?.reviewedDate || null,
+        };
       }
 
       const resolveEmail = buildSellerResolver(allSellers);
@@ -653,6 +890,18 @@ function createAdminService({
           mobile: seller.Mobile || '',
           registrationDate: seller.Acc_CreatedDate || '',
           activeStatus: String(seller.ActiveStatus || 'INACTIVE').toUpperCase(),
+          ...photoFields,
+        },
+        profilePhoto: {
+          hasProfilePhoto: photoFields.hasProfilePhoto,
+          profilePhotoUrl: photoFields.profilePhotoUrl,
+          updatedAt: photoFields.profilePhotoUpdatedAt,
+          fileName: photoFields.profilePhotoFileName,
+          contentType: photoFields.profilePhotoContentType,
+          tableSupported:
+            resolvedPhotoInput && typeof resolvedPhotoInput === 'object' && 'tableSupported' in resolvedPhotoInput
+              ? Boolean(resolvedPhotoInput.tableSupported)
+              : true,
         },
         products,
         orders,
@@ -668,6 +917,7 @@ function createAdminService({
           byPaymentMode: (earningsRaw.byMode || []).map((r) => ({
             paymentMode: r.PaymentMode,
             paymentStatus: r.PaymentStatus,
+            paymentDisplayStatus: formatPaymentDisplayStatus(r.PaymentStatus, r.PaymentMode),
             ordersCount: Number(r.OrdersCount || 0),
             amount: Number(r.LineAmount || 0),
           })),
@@ -678,9 +928,48 @@ function createAdminService({
           pendingSettlements: null,
           completedPayouts: null,
         },
-        extendedProfileSupported: false,
-        missingFieldsNote:
-          'Business tax details (GSTIN / PAN), bank account information, and KYC verification documents are not yet collected in seller onboarding.',
+        extendedProfileSupported: bizState.tableSupported,
+        approvalStatus: bizState.approvalStatus,
+        rejectionReason: bizState.rejectionReason,
+        reviewedDate: bizState.reviewedDate,
+        businessRegistration: bizState.businessRegistration,
+        missingFieldsNote: !bizState.tableSupported
+          ? 'BusinessRegistrationDetails table is not available in this database.'
+          : !bizState.businessRegistration
+            ? 'Seller has not submitted Business & Bank Registration details yet.'
+            : '',
+      };
+    },
+
+    async updateSellerBusinessApproval(email, { approvalStatus, rejectionReason = null }) {
+      const seller = await repo.getSellerByEmailRaw(email);
+      if (!seller) {
+        throw new AppError(`Seller "${email}" was not found.`, 404, 'SELLER_NOT_FOUND');
+      }
+
+      const canonicalEmail = String(seller.Emailid || email).trim();
+      const { latest } = await repo.updateSellerBusinessApproval(canonicalEmail, {
+        approvalStatus,
+        rejectionReason,
+      });
+      clearAdminCache();
+
+      const nextState = resolveSellerApprovalState(latest);
+      return {
+        email: canonicalEmail,
+        approvalStatus: nextState.approvalStatus,
+        rejectionReason: nextState.rejectionReason,
+        reviewedDate: nextState.reviewedDate,
+        businessRegistration: nextState.businessRegistration,
+        updated: true,
+        effect:
+          nextState.approvalStatus === 'Approved'
+            ? 'Seller Business Registration approved. Seller can now access Seller Hub and list products.'
+            : nextState.approvalStatus === 'Rejected'
+              ? 'Seller Business Registration rejected. Seller will see the rejection reason and can edit/re-submit.'
+              : nextState.approvalStatus === 'Suspended'
+                ? 'Seller Business Registration suspended. Seller Hub tools are blocked until restored.'
+                : 'Seller Business Registration moved back to Pending Admin review.',
       };
     },
 
@@ -705,6 +994,7 @@ function createAdminService({
       const {
         segment = 'all',
         status = 'all',
+        approvalStatus = 'all',
         stockStatus = 'all',
         ownerEmail = '',
         categoryName = '',
@@ -719,18 +1009,60 @@ function createAdminService({
         throw new AppError(`Invalid segment "${segment}".`, 400, 'INVALID_SEGMENT');
       }
 
+      const normApproval = String(approvalStatus || 'all').trim().toLowerCase();
+      const prodApprovalMap = await getProductApprovalsMap();
+      const approvalSummary = {
+        pending: 0,
+        approvedTracked: 0,
+        rejected: 0,
+        suspended: 0,
+      };
+      if (prodApprovalMap.tableSupported) {
+        for (const r of prodApprovalMap.byCategoryId.values()) {
+          const st = resolveProductApprovalState(r, true).approvalStatus;
+          if (st === 'Pending') approvalSummary.pending += 1;
+          else if (st === 'Approved') approvalSummary.approvedTracked += 1;
+          else if (st === 'Rejected') approvalSummary.rejected += 1;
+          else if (st === 'Suspended') approvalSummary.suspended += 1;
+        }
+      }
+
+      if (normApproval !== 'all' && !prodApprovalMap.tableSupported && normApproval !== 'approved') {
+        return {
+          segment,
+          status,
+          approvalStatus: normApproval,
+          approvalTableSupported: false,
+          approvalSummary,
+          stockStatus,
+          ownerEmail: ownerEmail || null,
+          search: search || null,
+          sortBy,
+          pageIndex,
+          pageSize,
+          totalRecords: 0,
+          totalPages: 1,
+          segmentCounts: { womens: 0, mens: 0, girls: 0, boys: 0, electronics: 0 },
+          items: [],
+        };
+      }
+
+      const filterByApproval = normApproval !== 'all';
+      const effectiveRepoStatus =
+        filterByApproval && normApproval !== 'approved' && status !== 'deleted' ? 'all' : status;
+
       const [res, sellers] = await Promise.all([
         repo.listGlobalProductsPaged({
           segment,
-          status,
+          status: effectiveRepoStatus,
           stockStatus,
           ownerEmail,
           categoryName,
           brandName,
           search,
           sortBy,
-          pageIndex,
-          pageSize,
+          pageIndex: filterByApproval ? 1 : pageIndex,
+          pageSize: filterByApproval ? 2000 : pageSize,
         }),
         repo.getAllSellersRaw(),
       ]);
@@ -738,15 +1070,48 @@ function createAdminService({
       const resolveEmail = buildSellerResolver(sellers);
       const sellerLookup = new Map(sellers.map((s) => [String(s.Emailid || '').toLowerCase(), s]));
 
-      let items = (res.rows || []).map((r) => normalizeAdminProductRow(r, r.SegKey || segment));
-      if (segment === 'all') {
+      const attachApproval = (item) => {
+        const key = String(item.categoryId || '').trim().toUpperCase();
+        const approvalState = resolveProductApprovalState(
+          prodApprovalMap.byCategoryId.get(key) || null,
+          prodApprovalMap.tableSupported
+        );
+        return {
+          ...item,
+          approvalStatus: approvalState.approvalStatus,
+          submissionType: approvalState.submissionType,
+          rejectionReason: approvalState.rejectionReason,
+          submittedDate: approvalState.submittedDate,
+          reviewedBy: approvalState.reviewedBy,
+          reviewedDate: approvalState.reviewedDate,
+          approvalTableSupported: approvalState.approvalTableSupported,
+        };
+      };
+
+      let items = (res.rows || []).map((r) => attachApproval(normalizeAdminProductRow(r, r.SegKey || segment)));
+
+      if (filterByApproval) {
+        items = items.filter((it) => String(it.approvalStatus || '').toLowerCase() === normApproval);
+      }
+
+      let totalRecords = filterByApproval ? items.length : res.totalRecords;
+      let segmentCounts = res.segmentCounts;
+      if (filterByApproval) {
+        const counts = { womens: 0, mens: 0, girls: 0, boys: 0, electronics: 0 };
+        for (const it of items) {
+          if (it.segment && counts[it.segment] !== undefined) counts[it.segment] += 1;
+        }
+        segmentCounts = counts;
+      }
+
+      if (segment === 'all' || filterByApproval) {
         items.sort((a, b) => {
           if (sortBy === 'price_asc') return a.finalPrice - b.finalPrice;
           if (sortBy === 'price_desc') return b.finalPrice - a.finalPrice;
           if (sortBy === 'stock_asc') return a.totalStock - b.totalStock;
           if (sortBy === 'stock_desc') return b.totalStock - a.totalStock;
           if (sortBy === 'name_asc') return a.productName.localeCompare(b.productName);
-          const diff = parseTimestamp(b.dateAdded) - parseTimestamp(a.dateAdded);
+          const diff = parseTimestamp(b.submittedDate || b.dateAdded) - parseTimestamp(a.submittedDate || a.dateAdded);
           if (sortBy === 'oldest') return diff !== 0 ? -diff : String(a.categoryId).localeCompare(String(b.categoryId));
           return diff !== 0 ? diff : String(b.categoryId).localeCompare(String(a.categoryId));
         });
@@ -772,16 +1137,19 @@ function createAdminService({
 
       return {
         segment,
-        status,
+        status: effectiveRepoStatus,
+        approvalStatus: normApproval,
+        approvalTableSupported: prodApprovalMap.tableSupported,
+        approvalSummary,
         stockStatus,
         ownerEmail: ownerEmail || null,
         search: search || null,
         sortBy,
         pageIndex,
         pageSize,
-        totalRecords: res.totalRecords,
-        totalPages: Math.max(1, Math.ceil(res.totalRecords / pageSize)),
-        segmentCounts: res.segmentCounts,
+        totalRecords,
+        totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
+        segmentCounts,
         items: enriched,
       };
     },
@@ -791,9 +1159,12 @@ function createAdminService({
       if (!cfg) {
         throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
       }
-      const [row, ratingsMap] = await Promise.all([
+      const [row, ratingsMap, approvalRes] = await Promise.all([
         repo.getAdminProductDetailRaw(cfg, categoryId),
         repo.getRatingSummariesForIds([categoryId]),
+        typeof repo.getProductApprovalByCategoryId === 'function'
+          ? repo.getProductApprovalByCategoryId(categoryId)
+          : Promise.resolve({ tableSupported: false, record: null }),
       ]);
       if (!row) {
         throw new AppError(`Product "${categoryId}" not found.`, 404, 'PRODUCT_NOT_FOUND');
@@ -806,8 +1177,20 @@ function createAdminService({
         }
       }
 
+      const approvalState = resolveProductApprovalState(
+        approvalRes?.record || null,
+        Boolean(approvalRes?.tableSupported)
+      );
+
       return {
         ...normalizeAdminProductRow(row, cfg.segment, ratingsMap.get(categoryId)),
+        approvalStatus: approvalState.approvalStatus,
+        submissionType: approvalState.submissionType,
+        rejectionReason: approvalState.rejectionReason,
+        submittedDate: approvalState.submittedDate,
+        reviewedBy: approvalState.reviewedBy,
+        reviewedDate: approvalState.reviewedDate,
+        approvalTableSupported: approvalState.approvalTableSupported,
         description: row.Description || '',
         material: row.Material || '',
         pattern: row.Pattern || '',
@@ -831,6 +1214,20 @@ function createAdminService({
       if (!cfg) {
         throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
       }
+      if (isActive === 'Yes' && typeof repo.getProductApprovalByCategoryId === 'function') {
+        const approvalRes = await repo.getProductApprovalByCategoryId(categoryId);
+        const approvalState = resolveProductApprovalState(
+          approvalRes?.record || null,
+          Boolean(approvalRes?.tableSupported)
+        );
+        if (!canActivateProductForApprovalState(approvalState)) {
+          throw new AppError(
+            `Product "${categoryId}" is currently ${approvalState.approvalStatus}. Approve it first before making it Active.`,
+            409,
+            'PRODUCT_APPROVAL_REQUIRED'
+          );
+        }
+      }
       const affected = await repo.setAdminProductActive(cfg, categoryId, isActive);
       if (!affected) {
         throw new AppError(`Product "${categoryId}" not found or permanently deleted.`, 404, 'PRODUCT_NOT_FOUND');
@@ -839,6 +1236,61 @@ function createAdminService({
       prodService?.invalidateHomeCache?.();
       clearAdminCache();
       return { categoryId, segment: cfg.segment, isActive, updated: true };
+    },
+
+    async updateProductApproval(categoryId, { approvalStatus, rejectionReason = null }, reviewedBy = 'admin') {
+      const cfg = resolveSegmentByCategoryId(categoryId);
+      if (!cfg) {
+        throw new AppError('Invalid CategoryID prefix.', 400, 'INVALID_CATEGORY_ID');
+      }
+      const row = await repo.getAdminProductDetailRaw(cfg, categoryId);
+      if (!row || String(row.IsActive || '').trim().toUpperCase() === 'DELETED') {
+        throw new AppError(`Product "${categoryId}" not found or permanently deleted.`, 404, 'PRODUCT_NOT_FOUND');
+      }
+      if (typeof repo.updateProductApprovalDecision !== 'function') {
+        throw new NotImplementedFeatureError(
+          'Product Approval Moderation',
+          'Product approval repository method is not available.'
+        );
+      }
+
+      const ownerEmail = String(row.OwnerEmailId || row.OwnerEmailID || '').trim();
+      const dec = await repo.updateProductApprovalDecision(categoryId, {
+        segment: cfg.segment,
+        sellerEmail: ownerEmail,
+        approvalStatus,
+        rejectionReason,
+        reviewedBy,
+      });
+
+      const nextIsActive = approvalStatus === 'Approved' ? 'Yes' : 'No';
+      await repo.setAdminProductActive(cfg, categoryId, nextIsActive);
+
+      prodService?.invalidateProductImageCache?.(categoryId);
+      prodService?.invalidateHomeCache?.();
+      clearAdminCache();
+
+      const approvalState = resolveProductApprovalState(dec.record, true);
+      const effectMap = {
+        Approved: `Product ${categoryId} approved and set Active in storefront.`,
+        Rejected: `Product ${categoryId} rejected and hidden from storefront. Seller can edit & resubmit.`,
+        Suspended: `Product ${categoryId} suspended and deactivated from storefront.`,
+        Pending: `Product ${categoryId} moved back to Pending Approval (hidden from storefront).`,
+      };
+
+      return {
+        categoryId,
+        segment: cfg.segment,
+        isActive: nextIsActive,
+        approvalStatus: approvalState.approvalStatus,
+        submissionType: approvalState.submissionType,
+        rejectionReason: approvalState.rejectionReason,
+        submittedDate: approvalState.submittedDate,
+        reviewedBy: approvalState.reviewedBy,
+        reviewedDate: approvalState.reviewedDate,
+        updated: true,
+        effect: effectMap[approvalState.approvalStatus] || `Product ${categoryId} updated to ${approvalState.approvalStatus}.`,
+      };
     },
 
     async listRatings(query) {
@@ -943,6 +1395,8 @@ function createAdminService({
         pageSize = 20,
       } = query || {};
 
+      const cacheKey = `orders:${status}:${paymentMode}:${sellerEmail}:${fromDate || ''}:${toDate || ''}:${search}:${sortBy}:${pageIndex}:${pageSize}`;
+      return cached(cacheKey, async () => {
       const [{ headers, lines, totalRecords }, sellers] = await Promise.all([
         repo.listGlobalOrdersPaged({
           status,
@@ -955,7 +1409,7 @@ function createAdminService({
           pageIndex,
           pageSize,
         }),
-        repo.getAllSellersRaw(),
+        getAllSellersCached(),
       ]);
 
       const resolveEmail = buildSellerResolver(sellers);
@@ -991,6 +1445,7 @@ function createAdminService({
           orderId: h.OrderId,
           createdOn: h.CreatedOn,
           paymentStatus: h.PaymentStatus || 'Pending',
+          paymentDisplayStatus: formatPaymentDisplayStatus(h.PaymentStatus || 'Pending', h.PaymentMode),
           paymentMode: h.PaymentMode || '',
           message: h.Message || '',
           customerName: h.DeliveryCustomerName || h.CustomerName || 'Customer',
@@ -1027,12 +1482,14 @@ function createAdminService({
         totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
         items,
       };
+      });
     },
 
     async getOrderDetail(orderId) {
+      return cached(`orderDetail:${String(orderId || '').trim().toUpperCase()}`, async () => {
       const [rawLines, sellers] = await Promise.all([
         repo.getAdminOrderDetailById(orderId),
-        repo.getAllSellersRaw(),
+        getAllSellersCached(),
       ]);
 
       if (!rawLines.length) {
@@ -1080,6 +1537,7 @@ function createAdminService({
         createdOn: first.CreatedOn,
         paymentMode: first.PaymentMode || '',
         paymentStatus: first.PaymentStatus || '',
+        paymentDisplayStatus: formatPaymentDisplayStatus(first.PaymentStatus, first.PaymentMode),
         message: first.Message || '',
         customer: {
           name: first.DeliveryCustomerName || first.CustomerName || 'Customer',
@@ -1106,10 +1564,13 @@ function createAdminService({
         sellerGroups: Array.from(sellerGroupsMap.values()),
         lines: normalizedLines,
       };
+      });
     },
 
     async listCustomers({ status = 'all', search = '', sortBy = 'newest', pageIndex = 1, pageSize = 20 } = {}) {
-      const { customers, addresses, orderAggs } = await repo.getCustomersOverviewData();
+      const cacheKey = `customers:${status}:${search}:${sortBy}:${pageIndex}:${pageSize}`;
+      return cached(cacheKey, async () => {
+      const { customers, addresses, orderAggs } = await getCustomersOverviewCached();
 
       const addrByMobile = new Map();
       for (const a of addresses) {
@@ -1212,6 +1673,7 @@ function createAdminService({
         summary,
         items: items.slice(start, start + pageSize),
       };
+      });
     },
 
     async getCustomerDetail(mobile) {
@@ -1228,6 +1690,7 @@ function createAdminService({
             createdOn: l.CreatedOn,
             paymentMode: l.PaymentMode || '',
             paymentStatus: l.PaymentStatus || '',
+            paymentDisplayStatus: formatPaymentDisplayStatus(l.PaymentStatus, l.PaymentMode),
             packingStatus: l.PackingStatus || '',
             orderTotal: Number(l.TotalAmount || l.Amount || 0),
             itemCount: 0,
@@ -1292,9 +1755,11 @@ function createAdminService({
     },
 
     async listPayments(query) {
+      const cacheKey = `payments:${JSON.stringify(query || {})}`;
+      return cached(cacheKey, async () => {
       const [{ rows, linesByOrder, totalRecords, summary }, sellers] = await Promise.all([
         repo.listPaymentsPaged(query),
-        repo.getAllSellersRaw(),
+        getAllSellersCached(),
       ]);
 
       const resolveEmail = buildSellerResolver(sellers);
@@ -1323,6 +1788,7 @@ function createAdminService({
           orderId: r.OrderId,
           createdOn: r.CreatedOn,
           paymentStatus: r.PaymentStatus,
+          paymentDisplayStatus: formatPaymentDisplayStatus(r.PaymentStatus, r.PaymentMode),
           paymentMode: r.PaymentMode || '',
           message: r.Message || '',
           customerName: r.DeliveryCustomerName || r.CustomerName || 'Customer',
@@ -1335,6 +1801,7 @@ function createAdminService({
           sellers: Array.from(sellersByOrder.get(String(r.OrderId)) || []),
         })),
       };
+      });
     },
 
     async getEarnings({ fromDate, toDate, sellerEmail } = {}) {
@@ -1342,7 +1809,7 @@ function createAdminService({
       return cached(cacheKey, async () => {
       const [sellers, orderAggs, raw] = await Promise.all([
         getAllSellersCached(),
-        repo.getOrderAggregatesByOwner({ fromDate, toDate }),
+        getOrderAggregatesCached({ fromDate, toDate }),
         repo.getEarningsBreakdownRaw({ fromDate, toDate, sellerEmail }),
       ]);
 
@@ -1464,6 +1931,7 @@ function createAdminService({
         byPaymentMode: (raw.byMode || []).map((m) => ({
           paymentMode: m.PaymentMode,
           paymentStatus: m.PaymentStatus,
+          paymentDisplayStatus: formatPaymentDisplayStatus(m.PaymentStatus, m.PaymentMode),
           ordersCount: Number(m.OrdersCount || 0),
           amount: Number(m.LineAmount || 0),
         })),
@@ -1614,8 +2082,56 @@ function createAdminService({
 
     async getNotifications() {
       return cached('notifications', async () => {
-      const signals = await repo.getNotificationsSignalsRaw();
+      const [signals, bizMap, sellers, prodApprovalMap] = await Promise.all([
+        repo.getNotificationsSignalsRaw(),
+        getBusinessRegistrationMap(),
+        getAllSellersCached(),
+        getProductApprovalsMap(),
+      ]);
       const alerts = [];
+
+      const pendingProductApprovals = prodApprovalMap.tableSupported
+        ? prodApprovalMap.rows.filter(
+            (r) => resolveProductApprovalState(r, true).approvalStatus === 'Pending'
+          ).length
+        : 0;
+
+      if (pendingProductApprovals > 0) {
+        alerts.push({
+          id: 'pending-product-approvals',
+          category: 'product',
+          severity: 'warn',
+          title: `${pendingProductApprovals} Product Listing(s) Pending Approval`,
+          detail: 'Review newly submitted and resubmitted products under Product Management -> Pending Approval.',
+          targetModule: 'products',
+        });
+      }
+
+      const pendingSellerApprovals = bizMap.tableSupported
+        ? sellers.filter((s) => {
+            const key = String(s.Emailid || '').trim().toLowerCase();
+            const biz = bizMap.byEmail.get(key) || null;
+            return (
+              normalizeApprovalStatus(
+                biz?.approvalStatus,
+                Boolean(biz),
+                bizMap.tableSupported,
+                bizMap.hasApprovalColumns
+              ) === 'Pending'
+            );
+          }).length
+        : 0;
+
+      if (pendingSellerApprovals > 0) {
+        alerts.push({
+          id: 'pending-seller-approvals',
+          category: 'seller',
+          severity: 'warn',
+          title: `${pendingSellerApprovals} Seller Business Approval(s) Pending`,
+          detail: 'Review Business & Bank details under Seller Management -> Pending Approvals.',
+          targetModule: 'sellers',
+        });
+      }
 
       if (Number(signals.accountSignals?.InactiveSellers || 0) > 0) {
         alerts.push({
@@ -1650,11 +2166,12 @@ function createAdminService({
       }
       for (const ord of signals.recentOrders || []) {
         const needsPack = ord.PaymentStatus === 'PAID' && ord.PackingStatus !== 'Packed';
+        const payDisplay = formatPaymentDisplayStatus(ord.PaymentStatus, ord.PaymentMode);
         alerts.push({
           id: `ord-${ord.OrderId}-${ord.PaymentStatus}`,
           category: 'order',
           severity: ord.PaymentStatus === 'Pending' ? 'warn' : needsPack ? 'info' : 'good',
-          title: `Order ${ord.OrderId} · ${ord.PaymentStatus}${needsPack ? ' (Not Packed)' : ''}`,
+          title: `Order ${ord.OrderId} · ${payDisplay}${needsPack ? ' (Not Packed)' : ''}`,
           detail: `${ord.DeliveryCustomerName || ord.CustomerPhone} · ₹${Number(ord.TotalAmount || ord.Amount || 0).toFixed(0)} · Seller ${ord.ProductOwnerEmailId || '(unassigned)'}`,
           targetModule: 'orders',
         });
@@ -1668,6 +2185,8 @@ function createAdminService({
           lowStockCount: (signals.lowStockItems || []).length,
           inactiveSellers: Number(signals.accountSignals?.InactiveSellers || 0),
           unverifiedCustomers: Number(signals.accountSignals?.UnverifiedCustomers || 0),
+          pendingSellerApprovals,
+          pendingProductApprovals,
         },
         alerts,
       };
@@ -1724,10 +2243,33 @@ function createAdminService({
       };
     },
 
+    async getSellerOptions() {
+      return cached('sellerOptions', async () => {
+        const [sellers, bizMap] = await Promise.all([
+          getAllSellersCached(),
+          getBusinessRegistrationMap(),
+        ]);
+        const items = sellers
+          .map((s) => {
+            const key = String(s.Emailid || '').trim().toLowerCase();
+            const biz = bizMap.byEmail.get(key) || null;
+            return {
+              id: s.id,
+              email: s.Emailid || '',
+              userName: s.UserName || '',
+              activeStatus: String(s.ActiveStatus || 'INACTIVE').toUpperCase(),
+              businessName: biz?.businessName || null,
+            };
+          })
+          .sort((a, b) => (a.userName || a.email).localeCompare(b.userName || b.email));
+        return { items };
+      }, ADMIN_RAW_TTL_MS);
+    },
+
     async getActivityLogs({ type = 'all', pageIndex = 1, pageSize = 20 } = {}) {
-      const [recentDash] = await Promise.all([
-        repo.getGlobalDashboardData({ period: 'daily' }),
-      ]);
+      const cacheKey = `activityLogs:${type}:${pageIndex}:${pageSize}`;
+      return cached(cacheKey, async () => {
+      const recentDash = await getRawDashboardDailyCached();
       const rules = rulesStore.getRules();
 
       let timeline = [
@@ -1738,13 +2280,16 @@ function createAdminService({
           action: c.action,
           timestamp: c.timestamp,
         })),
-        ...(recentDash.recentOrders || []).map((o) => ({
-          id: `order-${o.OrderId}`,
-          type: 'ORDER',
-          actor: o.DeliveryCustomerName || o.CustomerPhone || 'Customer',
-          action: `Order #${o.OrderId} · ${o.PaymentStatus} (${o.PaymentMode || 'N/A'}) · ₹${Number(o.OrderTotal || 0).toFixed(0)}`,
-          timestamp: o.CreatedOn,
-        })),
+        ...(recentDash.recentOrders || []).map((o) => {
+          const payDisplay = formatPaymentDisplayStatus(o.PaymentStatus, o.PaymentMode);
+          return {
+            id: `order-${o.OrderId}`,
+            type: 'ORDER',
+            actor: o.DeliveryCustomerName || o.CustomerPhone || 'Customer',
+            action: `Order #${o.OrderId} · ${payDisplay}${payDisplay === 'COD' ? '' : ` (${o.PaymentMode || 'N/A'})`} · ₹${Number(o.OrderTotal || 0).toFixed(0)}`,
+            timestamp: o.CreatedOn,
+          };
+        }),
         ...(recentDash.recentSellers || []).map((s) => ({
           id: `seller-${s.id}`,
           type: 'SELLER',
@@ -1783,11 +2328,14 @@ function createAdminService({
         totalPages: Math.max(1, Math.ceil(totalRecords / pageSize)),
         items: timeline.slice(start, start + pageSize),
       };
+      });
     },
 
     async unsupportedFeature(feature, reason) {
       throw new NotImplementedFeatureError(feature, reason);
     },
+
+    clearCache: clearAdminCache,
   };
 }
 

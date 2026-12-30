@@ -36,6 +36,50 @@ export function BrandLogo({ compact = false, showSub = true }: { compact?: boole
   );
 }
 
+export function SellerAvatar({
+  src,
+  name,
+  size = 38,
+  onClick,
+}: {
+  src?: string | null;
+  name?: string | null;
+  size?: number;
+  onClick?: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  const initials = (name || 'S').trim().slice(0, 2).toUpperCase() || 'S';
+  const showImage = Boolean(src && !failed);
+  const fontSize = Math.max(11, Math.round(size * 0.35));
+
+  return (
+    <span
+      className={`seller-avatar${onClick ? ' clickable' : ''}`}
+      style={{ width: size, height: size, fontSize }}
+      onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      title={onClick ? 'View seller profile photo' : undefined}
+    >
+      {showImage ? (
+        <img
+          src={src || undefined}
+          alt={`${name || 'Seller'} photo`}
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        initials
+      )}
+    </span>
+  );
+}
+
 export function NavIcon({ name }: { name: AdminModuleKey }) {
   const paths: Record<AdminModuleKey, string> = {
     dashboard: 'M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z',
@@ -94,14 +138,54 @@ export function KpiCard({
   );
 }
 
-export function StatusBadge({ value }: { value: string }) {
-  const upper = String(value || '').trim().toUpperCase();
+export function isCodMode(paymentMode?: string | null): boolean {
+  const m = String(paymentMode || '').trim().toLowerCase();
+  return (
+    m === 'cash' ||
+    m === 'cod' ||
+    m === 'cash on delivery' ||
+    m === 'cashondelivery' ||
+    m === 'cash_on_delivery'
+  );
+}
+
+export function formatPaymentMode(paymentMode?: string | null): string {
+  const raw = String(paymentMode || '').trim();
+  if (!raw) return '—';
+  if (isCodMode(raw)) return 'COD';
+  return raw;
+}
+
+export function formatPaymentStatusLabel(
+  value?: string | null,
+  paymentMode?: string | null
+): string {
+  const raw = String(value || '').trim();
+  const upper = raw.toUpperCase();
+  if (isCodMode(paymentMode)) {
+    if (!raw || upper === 'PAID' || upper === 'CONFIRMED' || upper === 'SUCCESS' || upper === 'COMPLETED') {
+      return 'COD';
+    }
+    if (upper === 'PENDING') return 'COD Pending';
+  }
+  return upper === 'NOT_SUBMITTED' ? 'Not Submitted' : raw || '—';
+}
+
+export function StatusBadge({
+  value,
+  paymentMode,
+}: {
+  value: string;
+  paymentMode?: string | null;
+}) {
+  const display = formatPaymentStatusLabel(value, paymentMode);
+  const upper = String(display || '').trim().toUpperCase();
   let cls = 'muted';
-  if (['ACTIVE', 'PAID', 'YES', 'PACKED', 'UP', 'LIVE', 'COMPLETED'].includes(upper)) cls = 'good';
-  else if (['PENDING', 'NOT PACKED', 'PARTIALLY PACKED', 'PARTIAL', 'WARN', 'READ_ONLY'].includes(upper)) cls = 'warn';
-  else if (['INACTIVE', 'NO', 'DELETED', 'DOWN', 'BLOCKED', 'FAILED', 'REJECTED'].includes(upper)) cls = 'bad';
-  else if (['MULTI-SELLER'].includes(upper)) cls = 'info';
-  return <span className={`chip ${cls}`}>{value || '—'}</span>;
+  if (['ACTIVE', 'APPROVED', 'PAID', 'YES', 'PACKED', 'UP', 'LIVE', 'COMPLETED'].includes(upper)) cls = 'good';
+  else if (['PENDING', 'COD PENDING', 'NOT PACKED', 'PARTIALLY PACKED', 'PARTIAL', 'WARN', 'READ_ONLY'].includes(upper)) cls = 'warn';
+  else if (['INACTIVE', 'NO', 'DELETED', 'DOWN', 'BLOCKED', 'FAILED', 'REJECTED', 'SUSPENDED'].includes(upper)) cls = 'bad';
+  else if (['MULTI-SELLER', 'COD'].includes(upper)) cls = 'info';
+  return <span className={`chip ${cls}`}>{display}</span>;
 }
 
 export function RequirementNotice({
@@ -235,8 +319,8 @@ export function clearSellerOptionsCache(): void {
 function fetchSellerOptions(): Promise<AdminSellerRow[]> {
   if (!sellerOptionsPromise) {
     sellerOptionsPromise = api
-      .sellers({ pageIndex: 1, pageSize: 100, sortBy: 'name_asc' })
-      .then((res) => res.items || [])
+      .sellerOptions()
+      .then((res) => (res.items || []) as unknown as AdminSellerRow[])
       .catch((err) => {
         sellerOptionsPromise = null;
         throw err;

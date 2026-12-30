@@ -20,19 +20,62 @@ const adminController = {
   profileUpdate: wrap((req) => adminService.updateAdminProfile(req.body, req.user?.email)),
   dashboard: wrap((req) => adminService.getDashboard(req.query)),
 
+  sellerOptions: wrap(() => adminService.getSellerOptions()),
   sellersList: wrap((req) => adminService.listSellers(req.query)),
   sellerDetail: wrap((req) => adminService.getSellerDetail(req.params.email)),
   sellerUpdateStatus: wrap((req) =>
     adminService.updateSellerStatus(req.params.email, req.body.activeStatus)
   ),
-  sellerDashboard: wrap((req) => sellerService.getDashboard(req.params.email, req.query.date)),
-  sellerProducts: wrap((req) => sellerService.listProducts(req.params.email, req.query)),
-  sellerOrders: wrap((req) => sellerService.listOrders(req.params.email, req.query)),
+  sellerApproveKyc: wrap((req) =>
+    adminService.updateSellerBusinessApproval(req.params.email, {
+      approvalStatus: 'Approved',
+      rejectionReason: null,
+    })
+  ),
+  sellerRejectKyc: wrap((req) =>
+    adminService.updateSellerBusinessApproval(req.params.email, {
+      approvalStatus: 'Rejected',
+      rejectionReason: req.body.rejectionReason,
+    })
+  ),
+  sellerUpdateApproval: wrap((req) =>
+    adminService.updateSellerBusinessApproval(req.params.email, req.body)
+  ),
+  sellerDashboard: wrap((req) =>
+    sellerService.getDashboard(req.params.email, req.query.date, { skipApprovalCheck: true })
+  ),
+  sellerProducts: wrap((req) =>
+    sellerService.listProducts(req.params.email, req.query, { skipApprovalCheck: true })
+  ),
+  sellerOrders: wrap((req) =>
+    sellerService.listOrders(req.params.email, req.query, { skipApprovalCheck: true })
+  ),
 
   productsList: wrap((req) => adminService.listProducts(req.query)),
   productDetail: wrap((req) => adminService.getProductDetail(req.params.categoryId)),
   productUpdateStatus: wrap((req) =>
     adminService.updateProductStatus(req.params.categoryId, req.body.isActive)
+  ),
+  productApprove: wrap((req) =>
+    adminService.updateProductApproval(
+      req.params.categoryId,
+      { approvalStatus: 'Approved', rejectionReason: null },
+      req.user?.email || 'admin'
+    )
+  ),
+  productReject: wrap((req) =>
+    adminService.updateProductApproval(
+      req.params.categoryId,
+      { approvalStatus: 'Rejected', rejectionReason: req.body.rejectionReason },
+      req.user?.email || 'admin'
+    )
+  ),
+  productUpdateApproval: wrap((req) =>
+    adminService.updateProductApproval(
+      req.params.categoryId,
+      req.body,
+      req.user?.email || 'admin'
+    )
   ),
   ratingsList: wrap((req) => adminService.listRatings(req.query)),
 

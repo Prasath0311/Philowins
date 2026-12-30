@@ -437,6 +437,11 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
   const [discount, setDiscount] = useState('');
   const [isAvailable, setIsAvailable] = useState<YesNoValue>('');
   const [isActive, setIsActive] = useState<YesNoValue>('');
+  const [approvalStatus, setApprovalStatus] = useState<string>(editingProduct?.approvalStatus || 'Approved');
+  const [rejectionReason, setRejectionReason] = useState<string | null>(editingProduct?.rejectionReason ?? null);
+  const [approvalTableSupported, setApprovalTableSupported] = useState<boolean>(
+    Boolean(editingProduct?.approvalTableSupported)
+  );
   const [manufacturer, setManufacturer] = useState('');
   const [packer, setPacker] = useState('');
   const [itemWeight, setItemWeight] = useState('');
@@ -617,6 +622,9 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
     setDiscount(nextDiscount);
     setIsAvailable(nextIsAvailable);
     setIsActive(nextIsActive);
+    setApprovalStatus(p.approvalStatus || 'Approved');
+    setRejectionReason(p.rejectionReason ?? null);
+    setApprovalTableSupported(Boolean(p.approvalTableSupported));
     setManufacturer(nextManufacturer);
     setPacker(nextPacker);
     setItemWeight(nextItemWeight);
@@ -729,6 +737,9 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
       setDiscount('');
       setIsAvailable('');
       setIsActive('');
+      setApprovalStatus('Approved');
+      setRejectionReason(null);
+      setApprovalTableSupported(false);
       setManufacturer('');
       setPacker('');
       setItemWeight('');
@@ -931,7 +942,6 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
     } else {
       if (!(Number(price) > 0)) e.price = 'Enter MRP Price > 0.';
       if (!isAvailable) e.isAvailable = 'Select IsAvailable.';
-      if (!isActive) e.isActive = 'Select IsActive.';
     }
     const d = discount.trim() === '' ? 0 : Number(discount);
     if (discount.trim() !== '' && (!Number.isFinite(d) || d < 0 || d > 95)) {
@@ -1040,6 +1050,11 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
         }
       }
 
+      if (isEdit && approvalTableSupported && approvalStatus === 'Rejected') {
+        patch.resubmit = true;
+        patch.isActive = 'No';
+      }
+
       if (Object.keys(patch).length === 0 && pendingUploads.length === 0) {
         toast.info('No changes made');
         onClose?.();
@@ -1078,7 +1093,11 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
         }
 
         const refreshed = await sellerApi.getProductDetail(targetCategoryId).catch(() => updatedDetail);
-        toast.success(`Updated ${targetCategoryId}`);
+        toast.success(
+          approvalStatus === 'Rejected'
+            ? `Resubmitted ${targetCategoryId} for Admin approval`
+            : `Updated ${targetCategoryId}`
+        );
         onSaved?.(targetCategoryId, refreshed);
         onClose?.();
       } catch (err) {
@@ -1133,7 +1152,7 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
             discount: discVal,
             finalPrice: finalVal,
             isAvailable,
-            isActive,
+            isActive: isActive || 'No',
             totalStock: totalStockElec.trim() === '' ? '' : Number(totalStockElec),
             itemWeight: itemWeight.trim(),
             packer: packer.trim(),
@@ -1153,7 +1172,7 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
             discount: discVal,
             finalPrice: finalVal,
             isAvailable,
-            isActive,
+            isActive: isActive || 'No',
             description: description.trim(),
             gender: gender.trim(),
             fitType: fitType.trim(),
@@ -1188,7 +1207,11 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
         );
       }
 
-      toast.success(`Published ${targetCategoryId} with ${pendingUploads.length} image(s)`);
+      toast.success(
+        created.approvalStatus === 'Pending'
+          ? `Submitted ${targetCategoryId} for Admin approval`
+          : `Published ${targetCategoryId} with ${pendingUploads.length} image(s)`
+      );
       setProductName('');
       setBrandName('');
       setColor('');
@@ -1213,8 +1236,22 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
     }
   };
 
+  const approvalLocked = isEdit && approvalTableSupported && approvalStatus !== 'Approved';
+  const isRejectedProduct = isEdit && approvalTableSupported && approvalStatus === 'Rejected';
+
   const handleToggleActiveQuick = async () => {
     if (!editingProduct || submitting) return;
+    if (approvalLocked) {
+      showAlert(
+        'Admin Approval Required',
+        approvalStatus === 'Rejected'
+          ? `Rejected: ${rejectionReason || 'Update details and resubmit for Admin approval.'}`
+          : approvalStatus === 'Suspended'
+            ? 'This product was suspended by Admin.'
+            : 'This product is pending Admin approval and will activate after approval.'
+      );
+      return;
+    }
     const nextStatus: 'Yes' | 'No' = isActive === 'Yes' ? 'No' : 'Yes';
     setSubmitting(true);
     try {
@@ -1312,13 +1349,51 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
           </View>
 
           {isEdit ? (
-            <TouchableOpacity onPress={() => void handleToggleActiveQuick()} disabled={submitting}>
-              <StatusChip
-                tone={isActive === 'Yes' ? 'success' : 'neutral'}
-                label={isActive === 'Yes' ? 'Active' : 'Deactive'}
-                icon={isActive === 'Yes' ? 'checkmark-circle' : 'pause-circle-outline'}
-              />
-            </TouchableOpacity>
+            <View style={styles.headerActionsRow}>
+              <TouchableOpacity
+                onPress={() => setDetailRetryTick((t) => t + 1)}
+                disabled={loadingDetail || submitting}
+                style={styles.headerRefreshBtn}
+                accessibilityLabel="Refresh approval status"
+              >
+                {loadingDetail ? (
+                  <ActivityIndicator size="small" color={COLORS.textInverse} />
+                ) : (
+                  <Ionicons name="refresh-outline" size={18} color={COLORS.textInverse} />
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => void handleToggleActiveQuick()} disabled={submitting}>
+                <StatusChip
+                  tone={
+                    approvalLocked
+                      ? approvalStatus === 'Pending'
+                        ? 'warning'
+                        : 'danger'
+                      : isActive === 'Yes'
+                        ? 'success'
+                        : 'neutral'
+                  }
+                  label={
+                    approvalLocked
+                      ? approvalStatus === 'Pending'
+                        ? 'Pending Approval'
+                        : approvalStatus
+                      : isActive === 'Yes'
+                        ? 'Active'
+                        : 'Deactive'
+                  }
+                  icon={
+                    approvalLocked
+                      ? approvalStatus === 'Pending'
+                        ? 'time-outline'
+                        : 'alert-circle-outline'
+                      : isActive === 'Yes'
+                        ? 'checkmark-circle'
+                        : 'pause-circle-outline'
+                  }
+                />
+              </TouchableOpacity>
+            </View>
           ) : null}
         </View>
       ) : null}
@@ -1366,6 +1441,53 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
                 <Text style={styles.shellPageSubActive}>
                   {isElectronics ? 'Add your Electronics' : 'Add your Clothings'}
                 </Text>
+              </Text>
+            </View>
+          ) : null}
+
+          {isEdit && approvalLocked ? (
+            <View
+              style={[
+                styles.approvalNoticeCard,
+                approvalStatus === 'Pending'
+                  ? styles.approvalNoticePending
+                  : styles.approvalNoticeRejected,
+              ]}
+            >
+              <Ionicons
+                name={approvalStatus === 'Pending' ? 'time-outline' : 'alert-circle-outline'}
+                size={18}
+                color={approvalStatus === 'Pending' ? '#B45309' : '#B91C1C'}
+              />
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[
+                    styles.approvalNoticeTitle,
+                    approvalStatus === 'Pending'
+                      ? styles.approvalNoticeTitlePending
+                      : styles.approvalNoticeTitleRejected,
+                  ]}
+                >
+                  {approvalStatus === 'Pending'
+                    ? 'Pending Admin Approval'
+                    : approvalStatus === 'Suspended'
+                      ? 'Suspended by Admin'
+                      : 'Rejected by Admin'}
+                </Text>
+                <Text style={styles.approvalNoticeBody}>
+                  {approvalStatus === 'Pending'
+                    ? 'This product is saved and awaiting Admin review before appearing to customers.'
+                    : approvalStatus === 'Suspended'
+                      ? rejectionReason || 'Contact Admin for reactivation.'
+                      : `${rejectionReason || 'Needs changes before going live.'} Update details or images and save to resubmit.`}
+                </Text>
+              </View>
+            </View>
+          ) : !isEdit ? (
+            <View style={[styles.approvalNoticeCard, styles.approvalNoticeInfo]}>
+              <Ionicons name="shield-checkmark-outline" size={17} color="#1D4ED8" />
+              <Text style={styles.approvalNoticeInfoTxt}>
+                New listings undergo Admin review before going live in the Customer storefront.
               </Text>
             </View>
           ) : null}
@@ -2089,8 +2211,14 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
                 </View>
 
                 <View style={elecCellStyle}>
-                  <FieldLabel label="IsActive" required={!isEdit} error={errors.isActive} />
-                  <YesNoToggle value={isActive} onChange={setIsActive} />
+                  <FieldLabel label="IsActive" rightHint={approvalLocked ? 'Admin Review' : 'Optional on Submit'} />
+                  {approvalLocked ? (
+                    <View style={styles.lockedPill}>
+                      <Text style={styles.lockedText}>{approvalStatus} (Hidden until Approved)</Text>
+                    </View>
+                  ) : (
+                    <YesNoToggle value={isActive} allowClear={!isEdit} onChange={setIsActive} />
+                  )}
                 </View>
 
                 <View style={elecCellStyle}>
@@ -2181,8 +2309,14 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
                     <YesNoToggle value={isAvailable} onChange={setIsAvailable} />
                   </View>
                   <View style={styles.colHalf}>
-                    <FieldLabel label="IsActive" required={!isEdit} error={errors.isActive} />
-                    <YesNoToggle value={isActive} onChange={setIsActive} />
+                    <FieldLabel label="IsActive" rightHint={approvalLocked ? 'Admin Review' : 'Optional on Submit'} />
+                    {approvalLocked ? (
+                      <View style={styles.lockedPill}>
+                        <Text style={styles.lockedText}>{approvalStatus} (Hidden until Approved)</Text>
+                      </View>
+                    ) : (
+                      <YesNoToggle value={isActive} allowClear={!isEdit} onChange={setIsActive} />
+                    )}
                   </View>
                 </View>
               </SectionCard>
@@ -2297,9 +2431,22 @@ export const SellerProductForm: React.FC<SellerProductFormProps> = ({
               ]}
             >
               {submitting ? (
-                <ActivityIndicator color={COLORS.charcoalDark} />
+                <ActivityIndicator size="small" color={COLORS.charcoalDark} />
               ) : (
-                <Text style={styles.saveText}>{isEdit ? 'SAVE CHANGES' : 'SAVE'}</Text>
+                <>
+                  <Ionicons
+                    name={isEdit ? 'save-outline' : 'checkmark-circle-outline'}
+                    size={16}
+                    color={COLORS.charcoalDark}
+                  />
+                  <Text style={styles.saveText}>
+                    {isEdit
+                      ? isRejectedProduct
+                        ? 'Save & Resubmit'
+                        : 'Save Changes'
+                      : 'Submit Product'}
+                  </Text>
+                </>
               )}
             </PressableScale>
           </View>
@@ -2356,6 +2503,15 @@ const styles = StyleSheet.create({
   headerTitle: { color: COLORS.textInverse, fontSize: 17, fontWeight: '800' },
   headerCode: { color: COLORS.brandYellow, fontSize: 12, fontWeight: '700', marginTop: 1 },
   headerSub: { color: '#D1D5DB', fontSize: 11.5, marginTop: 1 },
+  headerActionsRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerRefreshBtn: {
+    minWidth: 34,
+    minHeight: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   syncBanner: {
     backgroundColor: '#EFF6FF',
     borderBottomWidth: 1,
@@ -2431,11 +2587,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: 10,
-    marginTop: 4,
+    marginTop: 6,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.border,
   },
   stepNavGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stepNavBtn: {
-    minHeight: 44,
+    minHeight: 40,
     paddingHorizontal: 14,
     borderRadius: RADIUS.pill,
     borderWidth: 1,
@@ -2451,7 +2610,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.charcoalDark,
   },
   stepNavNextTxt: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
-  saveBtnInline: { flexGrow: 1, minWidth: 150, paddingHorizontal: 22 },
+  saveBtnInline: { flexGrow: 0, flexShrink: 0, paddingHorizontal: 18 },
   shellTitleCard: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
@@ -2680,21 +2839,27 @@ const styles = StyleSheet.create({
   finalReadonlyText: { fontSize: 15, fontWeight: '800', color: COLORS.textPrimary },
   actionRow: { marginTop: 6 },
   saveBtn: {
-    minHeight: 50,
+    minHeight: 40,
     borderRadius: RADIUS.pill,
     backgroundColor: COLORS.brandAmber,
+    borderWidth: 1,
+    borderColor: '#D97706',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
     shadowColor: '#000',
-    shadowOpacity: 0.1,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
-  saveText: { fontSize: 15, fontWeight: '900', color: COLORS.charcoalDark, letterSpacing: 0.6 },
+  saveText: { fontSize: 13.5, fontWeight: '800', color: COLORS.charcoalDark, letterSpacing: 0.2 },
   disabledBtn: { opacity: 0.55 },
   deleteBtn: {
-    minHeight: 46,
+    minHeight: 40,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 18,
     borderRadius: RADIUS.pill,
     backgroundColor: '#FEE2E2',
     borderWidth: 1,
@@ -2702,7 +2867,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
   },
-  deleteText: { fontSize: 14, fontWeight: '800', color: COLORS.dangerRed },
+  deleteText: { fontSize: 13, fontWeight: '800', color: COLORS.dangerRed },
+  approvalNoticeCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+  },
+  approvalNoticePending: { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
+  approvalNoticeRejected: { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
+  approvalNoticeInfo: { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE', alignItems: 'center' },
+  approvalNoticeTitle: { fontSize: 12.5, fontWeight: '800' },
+  approvalNoticeTitlePending: { color: '#92400E' },
+  approvalNoticeTitleRejected: { color: '#991B1B' },
+  approvalNoticeBody: { fontSize: 11.5, color: '#334155', marginTop: 2, lineHeight: 16 },
+  approvalNoticeInfoTxt: { flex: 1, fontSize: 11.5, fontWeight: '600', color: '#1E40AF' },
 });

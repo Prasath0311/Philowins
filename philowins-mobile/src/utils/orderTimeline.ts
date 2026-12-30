@@ -54,6 +54,38 @@ function isPaidStatus(paymentStatus?: string | null): boolean {
   );
 }
 
+function isCodPaymentMode(paymentMode?: string | null): boolean {
+  const mode = String(paymentMode || '').trim().toLowerCase();
+  return (
+    mode === 'cash' ||
+    mode === 'cod' ||
+    mode === 'cash on delivery' ||
+    mode === 'cashondelivery' ||
+    mode === 'cash_on_delivery'
+  );
+}
+
+export function isOrderDelivered(order: OrderLineItem): boolean {
+  const extended = order as OrderLineItem & {
+    deliveryStatus?: string | null;
+    deliveredDate?: string | null;
+    orderStatus?: string | null;
+  };
+  if (hasRealValue(extended.deliveredDate)) return true;
+
+  const statusTexts = [
+    extended.deliveryStatus,
+    extended.orderStatus,
+    order.orderVerification,
+    order.packingStatus,
+    order.paymentStatus,
+  ]
+    .filter(Boolean)
+    .map((v) => String(v).trim().toLowerCase());
+
+  return statusTexts.some((txt) => txt === 'delivered' || txt.includes('delivered'));
+}
+
 export function buildOrderTimeline(order: OrderLineItem): {
   steps: TimelineStep[];
   statusLabel: string;
@@ -62,7 +94,7 @@ export function buildOrderTimeline(order: OrderLineItem): {
   const paymentFailed = isFailedText(order.paymentStatus);
   const verificationFailed = isFailedText(order.orderVerification);
   const paid = isPaidStatus(order.paymentStatus);
-  const isCod = (order.paymentMode || '').trim().toLowerCase() === 'cash';
+  const isCod = isCodPaymentMode(order.paymentMode);
 
   const packed = isPositivePacked(order.packingStatus, order.packingDate);
   const dispatched = hasRealValue(order.orderSendDate);
@@ -81,10 +113,20 @@ export function buildOrderTimeline(order: OrderLineItem): {
     },
     {
       key: 'payment',
-      title: paymentFailed ? 'Payment Issue' : paid ? 'Payment Confirmed' : isCod ? 'Cash on Delivery' : 'Payment Pending',
-      subtitle: `${order.paymentMode || 'Standard'} (${order.paymentStatus || 'Pending'})`,
+      title: paymentFailed
+        ? 'Payment Issue'
+        : isCod
+          ? 'Cash on Delivery (COD)'
+          : paid
+            ? 'Payment Confirmed'
+            : 'Payment Pending',
+      subtitle: isCod
+        ? paid
+          ? 'COD Confirmed · Pay on delivery'
+          : 'Cash on Delivery (Pending)'
+        : `${order.paymentMode || 'Standard'} (${order.paymentStatus || 'Pending'})`,
       status: paymentFailed ? 'failed' : paid || isCod ? 'done' : 'current',
-      icon: paymentFailed ? 'alert-circle-outline' : 'card-outline',
+      icon: paymentFailed ? 'alert-circle-outline' : isCod ? 'cash-outline' : 'card-outline',
     },
     {
       key: 'verified',
@@ -154,11 +196,11 @@ export function buildOrderTimeline(order: OrderLineItem): {
   } else if (verified) {
     statusLabel = 'Verified';
     statusTone = 'info';
-  } else if (paid) {
-    statusLabel = 'Confirmed';
-    statusTone = 'amber';
   } else if (isCod) {
-    statusLabel = 'COD Placed';
+    statusLabel = paid ? 'COD' : 'COD Placed';
+    statusTone = 'amber';
+  } else if (paid) {
+    statusLabel = 'Paid';
     statusTone = 'amber';
   } else {
     statusLabel = order.paymentStatus || 'Pending';

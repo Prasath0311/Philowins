@@ -14,6 +14,29 @@ const adminSellerStatusBodySchema = z.object({
   activeStatus: z.enum(['ACTIVE', 'INACTIVE']),
 });
 
+const adminSellerApprovalBodySchema = z
+  .object({
+    approvalStatus: z.enum(['Approved', 'Rejected', 'Pending', 'Suspended']),
+    rejectionReason: z.string().trim().max(500).nullable().optional(),
+  })
+  .refine(
+    (b) =>
+      b.approvalStatus !== 'Rejected' ||
+      Boolean(b.rejectionReason && b.rejectionReason.trim().length >= 3),
+    {
+      message: 'Please provide a clear rejection reason (at least 3 characters).',
+      path: ['rejectionReason'],
+    }
+  );
+
+const adminSellerRejectBodySchema = z.object({
+  rejectionReason: z
+    .string()
+    .trim()
+    .min(3, 'Please provide a clear rejection reason (at least 3 characters).')
+    .max(500),
+});
+
 const adminDashboardQuerySchema = z.object({
   period: z.enum(['daily', 'weekly', 'monthly']).optional().default('daily'),
   fromDate: dateOpt,
@@ -21,7 +44,19 @@ const adminDashboardQuerySchema = z.object({
 });
 
 const adminSellersQuerySchema = z.object({
-  status: z.enum(['all', 'active', 'inactive']).optional().default('all'),
+  status: z
+    .enum([
+      'all',
+      'active',
+      'inactive',
+      'pending_approval',
+      'approved',
+      'rejected',
+      'not_submitted',
+      'suspended',
+    ])
+    .optional()
+    .default('all'),
   search: z.string().trim().max(120).optional(),
   sortBy: z
     .enum(['newest', 'oldest', 'sales_desc', 'orders_desc', 'products_desc', 'name_asc'])
@@ -37,6 +72,10 @@ const adminProductsQuerySchema = z.object({
     .optional()
     .default('all'),
   status: z.enum(['all', 'active', 'inactive', 'deleted']).optional().default('all'),
+  approvalStatus: z
+    .enum(['all', 'pending', 'approved', 'rejected', 'suspended'])
+    .optional()
+    .default('all'),
   stockStatus: z
     .enum(['all', 'in_stock', 'low_stock', 'out_of_stock'])
     .optional()
@@ -63,6 +102,29 @@ const adminProductParamsSchema = z.object({
 
 const adminProductStatusBodySchema = z.object({
   isActive: z.enum(['Yes', 'No']),
+});
+
+const adminProductApprovalBodySchema = z
+  .object({
+    approvalStatus: z.enum(['Approved', 'Rejected', 'Pending', 'Suspended']),
+    rejectionReason: z.string().trim().max(500).nullable().optional(),
+  })
+  .refine(
+    (b) =>
+      b.approvalStatus !== 'Rejected' ||
+      Boolean(b.rejectionReason && b.rejectionReason.trim().length >= 3),
+    {
+      message: 'Please provide a clear rejection reason (at least 3 characters).',
+      path: ['rejectionReason'],
+    }
+  );
+
+const adminProductRejectBodySchema = z.object({
+  rejectionReason: z
+    .string()
+    .trim()
+    .min(3, 'Please provide a clear rejection reason (at least 3 characters).')
+    .max(500),
 });
 
 const adminRatingsQuerySchema = z.object({
@@ -174,11 +236,15 @@ const adminProfileUpdateSchema = z
 module.exports = {
   adminSellerParamsSchema,
   adminSellerStatusBodySchema,
+  adminSellerApprovalBodySchema,
+  adminSellerRejectBodySchema,
   adminDashboardQuerySchema,
   adminSellersQuerySchema,
   adminProductsQuerySchema,
   adminProductParamsSchema,
   adminProductStatusBodySchema,
+  adminProductApprovalBodySchema,
+  adminProductRejectBodySchema,
   adminRatingsQuerySchema,
   adminOrdersQuerySchema,
   adminOrderParamsSchema,

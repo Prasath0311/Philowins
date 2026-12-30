@@ -77,6 +77,7 @@ export const ROUTE_ALIASES: Array<{ from: string; to: string }> = [
   { from: '/', to: MODULE_PATHS.dashboard },
   { from: '/sellers', to: MODULE_PATHS.sellers },
   { from: '/products', to: MODULE_PATHS.products },
+  { from: '/product-approvals', to: `${MODULE_PATHS.products}?tab=pending_approval` },
   { from: '/categories', to: MODULE_PATHS.categories },
   { from: '/orders', to: MODULE_PATHS.orders },
   { from: '/customers', to: MODULE_PATHS.customers },

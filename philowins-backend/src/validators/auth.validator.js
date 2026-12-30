@@ -62,7 +62,7 @@ const sellerRegisterSchema = z
   });
 
 const sellerLoginSchema = z.object({
-  email: z.string().trim().email().max(30, 'Seller email must be at most 30 characters.'),
+  email: z.string().trim().email().max(50, 'Seller email must be at most 50 characters.'),
   password: z.string().min(1).max(100),
 });
 

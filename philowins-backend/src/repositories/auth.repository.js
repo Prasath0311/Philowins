@@ -186,18 +186,11 @@ async function verifySellerOtp({ email, mobile, otp }) {
 
 async function loginSellerWithSp(email, password) {
   const pool = await ensureConnected('main');
-  try {
+  const trimmedEmail = String(email || '').trim();
+  const verifyDirect = async () => {
     const res = await pool
       .request()
-      .input('Emailid', sql.VarChar(30), email)
-      .input('Password', sql.VarChar(100), password)
-      .execute('dbo.SP_Sellerlogin');
-    return res.recordset[0]?.Status || 'FAILURE';
-  } catch (err) {
-    if (err?.number !== 2812) throw err;
-    const res = await pool
-      .request()
-      .input('Emailid', sql.VarChar(50), email)
+      .input('Emailid', sql.VarChar(50), trimmedEmail)
       .input('Password', sql.VarChar(100), password)
       .query(
         `SELECT TOP 1 ActiveStatus
@@ -206,43 +199,71 @@ async function loginSellerWithSp(email, password) {
            AND UPPER(LTRIM(RTRIM(ISNULL(Password, '')))) = CONVERT(varchar(64), HASHBYTES('SHA2_256', @Password), 2)`
       );
     return res.recordset[0] ? 'SUCCESS' : 'FAILURE';
+  };
+
+  if (trimmedEmail.length > 30) {
+    return verifyDirect();
+  }
+
+  try {
+    const res = await pool
+      .request()
+      .input('Emailid', sql.VarChar(30), trimmedEmail)
+      .input('Password', sql.VarChar(100), password)
+      .execute('dbo.SP_Sellerlogin');
+    return res.recordset[0]?.Status || 'FAILURE';
+  } catch (err) {
+    if (err?.number !== 2812) throw err;
+    return verifyDirect();
   }
 }
 
 async function getSellerProfileWithStatus(email) {
   const pool = await ensureConnected('main');
+  const trimmedEmail = String(email || '').trim().slice(0, 50);
   try {
     const [profileRes, statusRes] = await Promise.all([
-      pool.request().input('Emailid', sql.VarChar(50), email).execute('PhilowinsDB.USP_GetSellerEmailandMobileno'),
+      pool.request().input('Emailid', sql.VarChar(50), trimmedEmail).execute('PhilowinsDB.USP_GetSellerEmailandMobileno'),
       pool
         .request()
-        .input('Emailid', sql.VarChar(50), email)
-        .query('SELECT TOP 1 ActiveStatus FROM dbo.AccountforSeller WHERE Emailid = @Emailid'),
+        .input('Emailid', sql.VarChar(50), trimmedEmail)
+        .query(
+          `SELECT TOP 1 id, Acc_CreatedDate, ActiveStatus
+           FROM dbo.AccountforSeller WITH (NOLOCK)
+           WHERE LOWER(LTRIM(RTRIM(Emailid))) = LOWER(LTRIM(RTRIM(@Emailid)))
+           ORDER BY id DESC;`
+        ),
     ]);
     const profile = profileRes.recordset[0];
-    if (!profile) return null;
+    const metaRow = statusRes.recordset[0];
+    if (!profile && !metaRow) return null;
     return {
-      userName: profile.UserName,
-      email: profile.Emailid,
-      mobile: profile.Mobile,
-      activeStatus: statusRes.recordset[0]?.ActiveStatus || 'INACTIVE',
+      id: metaRow?.id ?? null,
+      userName: profile?.UserName || '',
+      email: (profile?.Emailid || trimmedEmail).trim(),
+      mobile: profile?.Mobile || '',
+      registrationDate: metaRow?.Acc_CreatedDate || '',
+      activeStatus: metaRow?.ActiveStatus || 'INACTIVE',
     };
   } catch (err) {
     if (err?.number !== 2812 && err?.number !== 2760) throw err;
     const res = await pool
       .request()
-      .input('Emailid', sql.VarChar(50), email)
+      .input('Emailid', sql.VarChar(50), trimmedEmail)
       .query(
-        `SELECT TOP 1 UserName, Emailid, Mobile, ActiveStatus
+        `SELECT TOP 1 id, Acc_CreatedDate, UserName, Emailid, Mobile, ActiveStatus
          FROM dbo.AccountforSeller WITH (NOLOCK)
-         WHERE LOWER(LTRIM(RTRIM(Emailid))) = LOWER(LTRIM(RTRIM(@Emailid)))`
+         WHERE LOWER(LTRIM(RTRIM(Emailid))) = LOWER(LTRIM(RTRIM(@Emailid)))
+         ORDER BY id DESC;`
       );
     const profile = res.recordset[0];
     if (!profile) return null;
     return {
-      userName: profile.UserName,
-      email: profile.Emailid,
-      mobile: profile.Mobile,
+      id: profile.id ?? null,
+      userName: profile.UserName || '',
+      email: String(profile.Emailid || '').trim(),
+      mobile: profile.Mobile || '',
+      registrationDate: profile.Acc_CreatedDate || '',
       activeStatus: profile.ActiveStatus || 'INACTIVE',
     };
   }

@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AdminCustomerDetail, type AdminCustomerRow } from '../api';
-import { Drawer, fmtDate, inr, KpiCard, LoadingOrError, RequirementNotice, StatusBadge, TableFrame } from '../components/ui';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import {
+  Drawer,
+  fmtDate,
+  formatPaymentMode,
+  inr,
+  KpiCard,
+  LoadingOrError,
+  RequirementNotice,
+  StatusBadge,
+  TableFrame,
+} from '../components/ui';
 
 export function CustomersPage({ initialSearch = '' }: { initialSearch?: string }) {
   const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('all');
   const [search, setSearch] = useState(initialSearch);
+  const debouncedSearch = useDebouncedValue(search, 280);
   const [sortBy, setSortBy] = useState('newest');
   const [pageIndex, setPageIndex] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -32,7 +44,7 @@ export function CustomersPage({ initialSearch = '' }: { initialSearch?: string }
       setData(
         await api.customers({
           status,
-          search: search.trim() || undefined,
+          search: debouncedSearch.trim() || undefined,
           sortBy,
           pageIndex,
           pageSize,
@@ -43,7 +55,7 @@ export function CustomersPage({ initialSearch = '' }: { initialSearch?: string }
     } finally {
       setLoading(false);
     }
-  }, [status, search, sortBy, pageIndex, pageSize]);
+  }, [status, debouncedSearch, sortBy, pageIndex, pageSize]);
 
   useEffect(() => {
     void load();
@@ -228,10 +240,10 @@ export function CustomersPage({ initialSearch = '' }: { initialSearch?: string }
                   <div className="page-head" style={{ marginBottom: 6 }}>
                     <div>
                       <b className="mono">{o.orderId}</b>
-                      <div className="muted small">{fmtDate(o.createdOn)} · {o.paymentMode}</div>
+                      <div className="muted small">{fmtDate(o.createdOn)} · {formatPaymentMode(o.paymentMode)}</div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
-                      <StatusBadge value={o.paymentStatus} /> <b>{inr(o.orderTotal)}</b>
+                      <StatusBadge value={o.paymentStatus} paymentMode={o.paymentMode} /> <b>{inr(o.orderTotal)}</b>
                     </div>
                   </div>
                   <div className="small">

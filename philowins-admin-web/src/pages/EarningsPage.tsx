@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AdminEarningsData } from '../api';
-import { inr, KpiCard, LoadingOrError, RequirementNotice, SellerSelect, StatusBadge } from '../components/ui';
+import {
+  formatPaymentMode,
+  inr,
+  KpiCard,
+  LoadingOrError,
+  RequirementNotice,
+  SellerSelect,
+  StatusBadge,
+} from '../components/ui';
 
 export function EarningsPage({
   onSelectSeller,
@@ -194,8 +202,8 @@ export function EarningsPage({
                 <tbody>
                   {data.byPaymentMode.map((m, idx) => (
                     <tr key={`${m.paymentMode}-${m.paymentStatus}-${idx}`}>
-                      <td>{m.paymentMode}</td>
-                      <td><StatusBadge value={m.paymentStatus} /></td>
+                      <td>{formatPaymentMode(m.paymentMode)}</td>
+                      <td><StatusBadge value={m.paymentStatus} paymentMode={m.paymentMode} /></td>
                       <td className="num">{m.ordersCount}</td>
                       <td className="num"><b>{inr(m.amount)}</b></td>
                     </tr>

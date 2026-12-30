@@ -298,7 +298,7 @@ async function getProductDetailRaw(segmentCfg, categoryId) {
            WHERE LTRIM(RTRIM(img.CategoryID)) = LTRIM(RTRIM(p.CategoryID))
          ) imgs
          WHERE LTRIM(RTRIM(p.CategoryID)) = LTRIM(RTRIM(@CategoryID))
-           AND UPPER(LTRIM(RTRIM(ISNULL(p.IsActive, '')))) <> 'DELETED'
+           AND p.IsActive = 'Yes'
          ORDER BY p.Id DESC;`
       );
     return res.recordset?.[0] || null;

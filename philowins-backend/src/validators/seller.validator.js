@@ -11,6 +11,10 @@ const sellerDashboardQuerySchema = z.object({
 const sellerProductsQuerySchema = z.object({
   segment: z.enum(['all', 'womens', 'mens', 'girls', 'boys', 'electronics']).default('all'),
   status: z.enum(['active', 'inactive', 'all']).default('active'),
+  approvalStatus: z
+    .enum(['all', 'pending', 'approved', 'rejected', 'suspended'])
+    .optional()
+    .default('all'),
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.')
@@ -253,6 +257,7 @@ const updateSellerProductSchema = z
     outputPower: z.string().trim().max(50).optional(),
     loudSpeakerFrequencyRange: z.string().trim().max(50).optional(),
     totalStock: optionalIntOrBlankSchema,
+    resubmit: z.boolean().optional(),
   })
   .refine((b) => Object.values(b).some((v) => v !== undefined), {
     message: 'Send at least one field to update.',
@@ -271,6 +276,60 @@ const uploadImageParamsSchema = z.object({
   slot: z.coerce.number().int().min(1).max(5),
 });
 
+const sellerPhotoParamsSchema = z.object({
+  sellerId: z.coerce.number().int().positive('Invalid seller ID.'),
+});
+
+const businessRegistrationSubmitSchema = z.object({
+  businessName: z.string().trim().min(2, 'Business Name is required.').max(200),
+  businessRegistrationAddress: z
+    .string()
+    .trim()
+    .min(5, 'Business Registration Address is required.')
+    .max(500),
+  officeAddress: z.string().trim().min(5, 'Office Address is required.').max(500),
+  businessType: z.string().trim().min(2, 'Business Type is required.').max(100),
+  businessRegistrationNumber: z
+    .string()
+    .trim()
+    .min(2, 'Business Registration Number is required.')
+    .max(50),
+  gstin: z
+    .union([z.string().trim().max(15, 'GSTIN must be 15 characters or less.'), z.null()])
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().toUpperCase() : null)),
+  businessPAN: z
+    .string()
+    .trim()
+    .min(5, 'Business PAN is required.')
+    .max(10, 'Business PAN must be 10 characters or less.')
+    .transform((v) => v.toUpperCase()),
+  yearOfEstablishment: z
+    .string()
+    .trim()
+    .min(2, 'Year of Establishment is required.')
+    .max(50),
+  businessCategory: z.string().trim().min(2, 'Business Category is required.').max(150),
+  accountHolderName: z
+    .string()
+    .trim()
+    .min(2, 'Account Holder Name is required.')
+    .max(200),
+  bankName: z.string().trim().min(2, 'Bank Name is required.').max(150),
+  accountNumber: z
+    .string()
+    .trim()
+    .min(4, 'Account Number is required.')
+    .max(34, 'Account Number must be at most 34 characters.'),
+  ifscCode: z
+    .string()
+    .trim()
+    .min(4, 'IFSC Code is required.')
+    .max(11, 'IFSC Code must be at most 11 characters.')
+    .transform((v) => v.toUpperCase()),
+  branchName: z.string().trim().min(2, 'Branch Name is required.').max(150),
+});
+
 module.exports = {
   sellerDashboardQuerySchema,
   sellerProductsQuerySchema,
@@ -282,4 +341,6 @@ module.exports = {
   updateSellerProductSchema,
   updateSellerProductStatusSchema,
   uploadImageParamsSchema,
+  sellerPhotoParamsSchema,
+  businessRegistrationSubmitSchema,
 };

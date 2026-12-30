@@ -12,11 +12,19 @@ function notFoundHandler(req, res) {
 }
 
 function errorHandler(err, req, res, _next) {
+  const isMulterError = err && err.name === 'MulterError';
   const isAppError = err instanceof AppError;
-  const statusCode = isAppError ? err.statusCode : err.status || 500;
-  const code = isAppError ? err.code : 'INTERNAL_SERVER_ERROR';
-  const message =
-    isAppError || statusCode < 500
+  const statusCode = isAppError ? err.statusCode : isMulterError ? 400 : err.status || 500;
+  const code = isAppError
+    ? err.code
+    : isMulterError
+      ? err.code || 'UPLOAD_ERROR'
+      : 'INTERNAL_SERVER_ERROR';
+  const message = isMulterError
+    ? err.code === 'LIMIT_FILE_SIZE'
+      ? 'Image file size must be 2 MB or less.'
+      : err.message || 'Invalid uploaded file.'
+    : isAppError || statusCode < 500
       ? err.message
       : 'An unexpected server error occurred.';
 

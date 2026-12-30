@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api, type AdminDashboard, type AdminModuleKey } from '../api';
-import { fmtDate, inr, KpiCard, LoadingOrError, StatusBadge } from '../components/ui';
+import { fmtDate, inr, KpiCard, LoadingOrError, SellerAvatar, StatusBadge } from '../components/ui';
+import { MODULE_PATHS } from '../routes';
 
 export function DashboardPage({
   onNavigate,
@@ -9,6 +11,7 @@ export function DashboardPage({
   onNavigate: (mod: AdminModuleKey) => void;
   onSelectSeller: (email: string) => void;
 }) {
+  const navigate = useNavigate();
   const [period, setPeriod] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -89,9 +92,9 @@ export function DashboardPage({
         <>
           <div className="grid">
             <KpiCard
-              label="Confirmed Paid Sales"
+              label="Confirmed Order Sales"
               value={inr(k.confirmedPaidSales)}
-              sub={`${k.paidOrders} PAID orders · Item subtotal ${inr(k.confirmedPaidItemSales)}`}
+              sub={`${k.paidOrders} confirmed orders (Paid / COD) · Item subtotal ${inr(k.confirmedPaidItemSales)}`}
               tone="good"
               onClick={() => onNavigate('payments')}
             />
@@ -143,17 +146,47 @@ export function DashboardPage({
             />
             <KpiCard
               label="Pending Seller Approvals"
-              value="Not Enabled"
-              sub="Awaiting seller KYC review setup"
-              pendingTag="Setup"
+              value={k.pendingSellerApprovals !== null ? String(k.pendingSellerApprovals) : 'Not Enabled'}
+              sub={
+                k.pendingSellerApprovals !== null
+                  ? k.pendingSellerApprovals > 0
+                    ? 'Business registrations awaiting Admin review'
+                    : 'All submitted seller KYC applications reviewed'
+                  : 'BusinessRegistrationDetails not available in DB'
+              }
+              tone={
+                k.pendingSellerApprovals === null
+                  ? 'default'
+                  : k.pendingSellerApprovals > 0
+                    ? 'warn'
+                    : 'good'
+              }
+              pendingTag={k.pendingSellerApprovals === null ? 'Setup' : undefined}
               onClick={() => onNavigate('sellers')}
             />
             <KpiCard
               label="Pending Product Approvals"
-              value="Not Enabled"
-              sub="Products publish directly to store"
-              pendingTag="Setup"
-              onClick={() => onNavigate('products')}
+              value={k.pendingProductApprovals !== null ? String(k.pendingProductApprovals) : 'Not Enabled'}
+              sub={
+                k.pendingProductApprovals !== null
+                  ? k.pendingProductApprovals > 0
+                    ? `${k.rejectedProductApprovals || 0} rejected · Review new seller listings`
+                    : 'All submitted product listings reviewed'
+                  : 'Marketplace product pre-approval not yet enabled'
+              }
+              tone={
+                k.pendingProductApprovals === null
+                  ? 'default'
+                  : k.pendingProductApprovals > 0
+                    ? 'warn'
+                    : 'good'
+              }
+              pendingTag={k.pendingProductApprovals === null ? 'Setup' : undefined}
+              onClick={() =>
+                k.pendingProductApprovals !== null
+                  ? navigate(`${MODULE_PATHS.products}?tab=pending_approval`)
+                  : onNavigate('products')
+              }
             />
             <KpiCard
               label="Estimated Platform Commission"
@@ -206,7 +239,7 @@ export function DashboardPage({
                 </div>
               )}
               <div className="muted small" style={{ marginTop: 10 }}>
-                Legend: Green = PAID · Blue = Legacy ACTIVE · Amber = Pending Payment
+                Legend: Green = Confirmed (Paid / COD) · Blue = Legacy ACTIVE · Amber = Pending Payment
               </div>
             </div>
 
@@ -275,14 +308,19 @@ export function DashboardPage({
                   {data.sellerPerformance.map((s) => (
                     <tr key={s.email}>
                       <td>
-                        <button
-                          type="button"
-                          onClick={() => onSelectSeller(s.email)}
-                          style={{ padding: 0, border: 0, background: 'none', color: '#1d4ed8', fontWeight: 700, textAlign: 'left' }}
-                        >
-                          {s.userName || s.email}
-                        </button>
-                        <div className="muted small">{s.email}</div>
+                        <div className="seller-cell-row">
+                          <SellerAvatar src={s.profilePhotoUrl} name={s.userName || s.email} size={32} />
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => onSelectSeller(s.email)}
+                              style={{ padding: 0, border: 0, background: 'none', color: '#1d4ed8', fontWeight: 700, textAlign: 'left' }}
+                            >
+                              {s.userName || s.email}
+                            </button>
+                            <div className="muted small">{s.email}</div>
+                          </div>
+                        </div>
                       </td>
                       <td>
                         <StatusBadge value={s.activeStatus} />
@@ -348,7 +386,17 @@ export function DashboardPage({
               {data.recentActivities.map((a) => (
                 <div className="timeline-item" key={a.id}>
                   <div>
-                    <b>{a.title}</b>
+                    {a.kind === 'product' ? (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`${MODULE_PATHS.products}?tab=pending_approval`)}
+                        style={{ padding: 0, border: 0, background: 'none', color: '#1d4ed8', fontWeight: 700, textAlign: 'left' }}
+                      >
+                        {a.title}
+                      </button>
+                    ) : (
+                      <b>{a.title}</b>
+                    )}
                     <div className="muted small">{a.subtitle}</div>
                   </div>
                   <div style={{ textAlign: 'right' }}>

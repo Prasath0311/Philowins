@@ -35,7 +35,7 @@ function resolveMediaUrlsDeep(value, baseUrl) {
 
   const out = {};
   for (const [key, val] of Object.entries(value)) {
-    if (key === 'imageUrl' && typeof val === 'string') {
+    if ((key === 'imageUrl' || key === 'profilePhotoUrl') && typeof val === 'string') {
       out[key] = normalizeUrlValue(val, baseUrl);
     } else if (key === 'images' && Array.isArray(val)) {
       out[key] = val.map((item) => normalizeUrlValue(item, baseUrl));

@@ -47,7 +47,7 @@ export const SellerAuthScreen: React.FC = () => {
     try {
       if (mode === 'login') {
         const res = await sellerAuthApi.loginSeller({ email: email.trim(), password });
-        await signIn(res.token, res.user);
+        await signIn(res.token, res.user, res.businessRegistration);
       } else if (mode === 'register') {
         const res = await sellerAuthApi.registerSeller({
           userName: userName.trim(),
@@ -68,7 +68,10 @@ export const SellerAuthScreen: React.FC = () => {
           mobile: mobile.trim(),
           otp: otp.trim(),
         });
-        showAlert('Verified', 'Seller account activated. Sign in with your email and password.');
+        showAlert(
+          'Verified',
+          'Seller account activated. Sign in to connect or submit your Business Registration.'
+        );
         setMode('login');
       } else if (mode === 'reset') {
         await sellerAuthApi.resetSellerPassword({
@@ -133,6 +136,14 @@ export const SellerAuthScreen: React.FC = () => {
                     : 'Reset Seller Password'}
             </Text>
 
+            {mode === 'register' ? (
+              <View style={styles.infoBox}>
+                <Text style={styles.infoText}>
+                  Step 1: Create your seller login & verify OTP. Step 2: Sign in to complete Business & Bank Registration.
+                </Text>
+              </View>
+            ) : null}
+
             {infoBanner ? (
               <View style={styles.infoBox}>
                 <Text style={styles.infoText}>{infoBanner}</Text>
@@ -160,7 +171,7 @@ export const SellerAuthScreen: React.FC = () => {
                 onBlur={() => setFocusedField(null)}
                 autoCapitalize="none"
                 keyboardType="email-address"
-                maxLength={30}
+                maxLength={mode === 'login' ? 50 : 30}
                 placeholder="Seller Email Address"
                 placeholderTextColor="#6B7280"
                 style={[styles.input, focusedField === 'email' && styles.inputFocused]}

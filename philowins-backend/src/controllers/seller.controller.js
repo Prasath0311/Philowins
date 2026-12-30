@@ -1,4 +1,5 @@
 const { sellerService } = require('../services/seller.service');
+const { adminService } = require('../services/admin.service');
 
 const sellerController = {
   getDashboard: async (req, res, next) => {
@@ -13,6 +14,88 @@ const sellerController = {
   getProfile: async (req, res, next) => {
     try {
       const data = await sellerService.getProfile(req.user.email);
+      res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  getProfilePhotoMeta: async (req, res, next) => {
+    try {
+      const data = await sellerService.getProfilePhotoMeta(req.user.email);
+      res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  uploadProfilePhoto: async (req, res, next) => {
+    try {
+      const data = await sellerService.uploadProfilePhoto(req.user.email, req.file);
+      adminService.clearCache?.();
+      res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  removeProfilePhoto: async (req, res, next) => {
+    try {
+      const data = await sellerService.removeProfilePhoto(req.user.email);
+      adminService.clearCache?.();
+      res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  getProfilePhotoBinary: async (req, res, next) => {
+    try {
+      const { buffer, mimeType, etag } = await sellerService.getProfilePhotoBinary(req.params.sellerId);
+      if (etag && req.headers['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
+      if (etag) res.setHeader('ETag', etag);
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.status(200).send(buffer);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  getBusinessRegistration: async (req, res, next) => {
+    try {
+      const data = await sellerService.getBusinessRegistration(req.user.email);
+      res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  getBusinessRegistrationOptions: async (_req, res, next) => {
+    try {
+      const data = await sellerService.getBusinessRegistrationOptions();
+      res.status(200).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  submitBusinessRegistration: async (req, res, next) => {
+    try {
+      const data = await sellerService.submitBusinessRegistration(req.user.email, req.body);
+      adminService.clearCache?.();
+      res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  refreshSession: async (req, res, next) => {
+    try {
+      const data = await sellerService.refreshSellerSession(req.user.email);
       res.status(200).json({ success: true, data });
     } catch (err) {
       next(err);
@@ -40,6 +123,7 @@ const sellerController = {
   createProduct: async (req, res, next) => {
     try {
       const data = await sellerService.createProduct(req.user.email, req.body);
+      adminService.clearCache?.();
       res.status(201).json({ success: true, data });
     } catch (err) {
       next(err);
@@ -53,6 +137,7 @@ const sellerController = {
         req.params.categoryId,
         req.body
       );
+      adminService.clearCache?.();
       res.status(200).json({ success: true, data });
     } catch (err) {
       next(err);
@@ -66,6 +151,7 @@ const sellerController = {
         req.params.categoryId,
         req.body.isActive
       );
+      adminService.clearCache?.();
       res.status(200).json({ success: true, data });
     } catch (err) {
       next(err);
@@ -75,6 +161,7 @@ const sellerController = {
   deleteProduct: async (req, res, next) => {
     try {
       const data = await sellerService.deleteProduct(req.user.email, req.params.categoryId);
+      adminService.clearCache?.();
       res.status(200).json({ success: true, data });
     } catch (err) {
       next(err);
@@ -89,6 +176,7 @@ const sellerController = {
         req.params.slot,
         req.file?.buffer
       );
+      adminService.clearCache?.();
       res.status(200).json({ success: true, data });
     } catch (err) {
       next(err);
@@ -102,6 +190,7 @@ const sellerController = {
         req.params.categoryId,
         req.params.slot
       );
+      adminService.clearCache?.();
       res.status(200).json({ success: true, data });
     } catch (err) {
       next(err);

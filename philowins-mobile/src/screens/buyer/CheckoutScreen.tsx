@@ -111,7 +111,12 @@ export const CheckoutScreen: React.FC<{
         message: modeToUse === 'cash' ? 'COD Confirmed' : 'Payment Confirmed',
       });
       await refreshCart();
-      showAlert('Order Placed', `Order ${checkoutRes.orderId} confirmed!`);
+      showAlert(
+        'Order Placed',
+        modeToUse === 'cash'
+          ? `Cash on Delivery (COD) order ${checkoutRes.orderId} confirmed!`
+          : `Order ${checkoutRes.orderId} confirmed!`
+      );
       onOrderSuccess(checkoutRes.orderId);
     } catch (err) {
       if (createdOrderId) {

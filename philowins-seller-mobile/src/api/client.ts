@@ -117,7 +117,7 @@ function normalizeResponseMediaUrls(value: unknown): unknown {
   const record = value as Record<string, unknown>;
   const copy: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(record)) {
-    if (key === 'imageUrl' && typeof val === 'string') {
+    if ((key === 'imageUrl' || key === 'profilePhotoUrl') && typeof val === 'string') {
       copy[key] = resolveMediaUrl(val) ?? val;
     } else if (key === 'images' && Array.isArray(val)) {
       copy[key] = val.map((item) =>
@@ -138,6 +138,7 @@ export const apiClient = axios.create({
 
 let memoryToken: string | null = null;
 let onUnauthorizedCallback: (() => void) | null = null;
+let onApprovalBlockedCallback: (() => void) | null = null;
 
 export function setInMemoryToken(token: string | null) {
   memoryToken = token;
@@ -145,6 +146,10 @@ export function setInMemoryToken(token: string | null) {
 
 export function setUnauthorizedHandler(cb: (() => void) | null) {
   onUnauthorizedCallback = cb;
+}
+
+export function setApprovalBlockedHandler(cb: (() => void) | null) {
+  onApprovalBlockedCallback = cb;
 }
 
 apiClient.interceptors.request.use(async (config) => {
@@ -192,6 +197,14 @@ apiClient.interceptors.response.use(
     }
     if (error?.response?.status === 401 && onUnauthorizedCallback) {
       onUnauthorizedCallback();
+    }
+    const errCode = error?.response?.data?.error?.code;
+    if (
+      error?.response?.status === 403 &&
+      (errCode === 'SELLER_NOT_APPROVED' || errCode === 'BUSINESS_REGISTRATION_REQUIRED') &&
+      onApprovalBlockedCallback
+    ) {
+      onApprovalBlockedCallback();
     }
     const details = error?.response?.data?.error?.details;
     const detailSummary =

@@ -85,4 +85,32 @@ function getSqlDriver() {
   return require('mssql');
 }
 
-module.exports = { buildPoolConfig, getSqlDriver };
+const sharedPoolsByTarget = new Map();
+
+function getPoolTargetKey(databaseName) {
+  return [
+    env.db.authType,
+    env.db.server,
+    env.db.port,
+    env.db.instanceName || '',
+    databaseName,
+    env.db.user || '',
+    env.db.domain || '',
+    env.db.odbcDriver || '',
+  ]
+    .join('|')
+    .toLowerCase();
+}
+
+function createOrReusePool(databaseName) {
+  const key = getPoolTargetKey(databaseName);
+  if (sharedPoolsByTarget.has(key)) {
+    return sharedPoolsByTarget.get(key);
+  }
+  const sql = getSqlDriver();
+  const pool = new sql.ConnectionPool(buildPoolConfig(databaseName));
+  sharedPoolsByTarget.set(key, pool);
+  return pool;
+}
+
+module.exports = { buildPoolConfig, getSqlDriver, getPoolTargetKey, createOrReusePool };

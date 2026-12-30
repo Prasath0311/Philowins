@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { PhilowinsBrand } from '../common/PhilowinsBrand';
+import { SellerAvatar } from './SellerAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
@@ -115,11 +116,6 @@ export const SellerPortalShell: React.FC<SellerPortalShellProps> = ({
       activeRoute === 'add_clothings' ||
       activeRoute === 'add_electronics'
   );
-
-  const initials = (user?.userName || user?.email || 'S')
-    .trim()
-    .slice(0, 2)
-    .toUpperCase();
 
   const handleSidebarPress = (item: SidebarEntry) => {
     if (item.children?.length) {
@@ -261,13 +257,17 @@ export const SellerPortalShell: React.FC<SellerPortalShellProps> = ({
                 onPress={() => setProfileMenuOpen((prev) => !prev)}
                 style={styles.profilePill}
                 activeOpacity={0.85}
+                accessibilityLabel="Seller account menu"
               >
-                <View style={styles.avatarCircle}>
-                  <Text style={styles.avatarText}>{initials}</Text>
-                </View>
-                <Text style={styles.emailText} numberOfLines={1}>
-                  {user?.email || user?.userName || 'Seller'}
-                </Text>
+                <SellerAvatar
+                  uri={user?.profilePhotoUrl}
+                  name={user?.userName || user?.email || 'Seller'}
+                  size={34}
+                  fontSize={13}
+                  backgroundColor="#1E293B"
+                  borderColor="#CBD5E1"
+                  borderWidth={1}
+                />
                 <Ionicons
                   name={profileMenuOpen ? 'chevron-up' : 'chevron-down'}
                   size={14}
@@ -303,6 +303,25 @@ export const SellerPortalShell: React.FC<SellerPortalShellProps> = ({
       >
         <Pressable style={styles.dropdownBackdrop} onPress={() => setProfileMenuOpen(false)}>
           <View style={styles.dropdownCard}>
+            <View style={styles.dropdownHeader}>
+              <SellerAvatar
+                uri={user?.profilePhotoUrl}
+                name={user?.userName || user?.email || 'Seller'}
+                size={32}
+                fontSize={12}
+                backgroundColor="#1E293B"
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.dropdownHeaderName} numberOfLines={1}>
+                  {user?.userName || 'Seller'}
+                </Text>
+                {user?.email ? (
+                  <Text style={styles.dropdownHeaderEmail} numberOfLines={1}>
+                    {user.email}
+                  </Text>
+                ) : null}
+              </View>
+            </View>
             {(
               [
                 { label: 'Dashboard', icon: 'bar-chart-outline', route: 'dashboard' },
@@ -469,19 +488,10 @@ const styles = StyleSheet.create({
   profilePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    maxWidth: 210,
+    gap: 4,
+    paddingVertical: 2,
+    paddingHorizontal: 2,
   },
-  avatarCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: '#1E293B',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: { color: COLORS.brandYellow, fontSize: 11, fontWeight: '800' },
-  emailText: { fontSize: 12.5, fontWeight: '700', color: '#1F2937', flexShrink: 1 },
 
   contentArea: { flex: 1, minHeight: 0 },
 
@@ -501,7 +511,7 @@ const styles = StyleSheet.create({
     paddingRight: 16,
   },
   dropdownCard: {
-    width: 230,
+    width: 240,
     backgroundColor: '#FFFFFF',
     borderRadius: 10,
     paddingVertical: 6,
@@ -513,6 +523,18 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     elevation: 6,
   },
+  dropdownHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#E5E7EB',
+    marginBottom: 4,
+  },
+  dropdownHeaderName: { fontSize: 13, fontWeight: '700', color: '#111827' },
+  dropdownHeaderEmail: { fontSize: 11.5, color: '#64748B', marginTop: 1 },
   dropdownItem: {
     flexDirection: 'row',
     alignItems: 'center',

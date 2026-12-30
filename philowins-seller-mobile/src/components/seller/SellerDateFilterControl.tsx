@@ -74,7 +74,7 @@ export const SellerDateFilterControl: React.FC<SellerDateFilterControlProps> = (
 
       <View style={styles.toggleRow}>
         <Text style={styles.toggleLabel}>
-          Filter Active Products by {isoToDisplay(selectedDate)}
+          Filter product list by {isoToDisplay(selectedDate)}
         </Text>
         <Switch value={filterProductsByDate} onValueChange={onToggleFilterProducts} />
       </View>

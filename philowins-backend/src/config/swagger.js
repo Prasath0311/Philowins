@@ -162,6 +162,22 @@ const openApiSpec = {
     '/seller/dashboard': {
       get: { tags: ['Seller'], security: [{ bearerAuth: [] }], summary: 'Seller KPIs, active product counts & order chart summary', responses: { 200: { description: 'Dashboard' } } },
     },
+    '/seller/profile': {
+      get: { tags: ['Seller'], security: [{ bearerAuth: [] }], summary: 'Seller account, business registration & profile photo metadata', responses: { 200: { description: 'Profile' } } },
+    },
+    '/seller/profile/photo': {
+      get: { tags: ['Seller'], security: [{ bearerAuth: [] }], summary: 'Get authenticated seller profile photo metadata', responses: { 200: { description: 'Photo metadata' } } },
+      put: { tags: ['Seller'], security: [{ bearerAuth: [] }], summary: 'Upload or replace seller profile photo in dbo.SellerProfilePhotos', responses: { 200: { description: 'Uploaded' } } },
+      delete: { tags: ['Seller'], security: [{ bearerAuth: [] }], summary: 'Delete seller profile photo from dbo.SellerProfilePhotos', responses: { 200: { description: 'Removed' } } },
+    },
+    '/seller/profile-photo/{sellerId}': {
+      get: {
+        tags: ['Seller'],
+        summary: 'Stream binary seller profile photo by seller ID',
+        parameters: [{ name: 'sellerId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        responses: { 200: { description: 'Binary image' }, 404: { description: 'Not found' } },
+      },
+    },
     '/seller/products': {
       get: {
         tags: ['Seller'],

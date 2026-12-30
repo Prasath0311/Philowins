@@ -13,7 +13,10 @@
       "package": "com.philowins.seller",
       "adaptiveIcon": {
         "backgroundColor": "#333333"
-      }
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "bundler": "metro"
@@ -26,6 +29,11 @@
           "photosPermission": "Allow Philowins Seller App to upload product photos."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "564617a5-486b-42ed-89dc-5cbf27c03967"
+      }
+    }
   }
 }

@@ -1,12 +1,25 @@
 export type UserRole = 'customer' | 'seller';
 export type CatalogSegment = 'womens' | 'mens' | 'girls' | 'boys' | 'electronics';
 export type SellerSegmentFilter = 'all' | CatalogSegment;
+export type SellerApprovalStatus =
+  | 'NOT_SUBMITTED'
+  | 'Pending'
+  | 'Approved'
+  | 'Rejected'
+  | 'Suspended'
+  | string;
 
 export interface AuthUser {
   role: UserRole;
   mobile: string;
   email: string;
   userName?: string;
+  approvalStatus?: SellerApprovalStatus;
+  hasBusinessDetails?: boolean;
+  businessTableSupported?: boolean;
+  hasProfilePhoto?: boolean;
+  profilePhotoUrl?: string | null;
+  profilePhotoUpdatedAt?: string | null;
 }
 
 export interface ProductCardItem {
@@ -184,6 +197,7 @@ export interface OrderLineItem {
   amount: number;
   paymentMode: string;
   paymentStatus: string;
+  paymentDisplayStatus?: string;
   message: string;
   totalDeliveryCharges: number;
   totalAmount: number;
@@ -203,6 +217,77 @@ export interface OrderLineItem {
   imageUrl: string | null;
 }
 
+export interface BusinessRegistrationRecord {
+  businessRegistrationId: number;
+  businessName: string;
+  businessRegistrationAddress: string;
+  officeAddress: string;
+  businessType: string;
+  businessRegistrationNumber: string;
+  gstin: string | null;
+  businessPAN: string;
+  yearOfEstablishment: string;
+  businessCategory: string;
+  accountHolderName: string;
+  bankName: string;
+  accountNumber: string;
+  ifscCode: string;
+  branchName: string;
+  createdDate: string | null;
+  sellerEmail: string;
+  approvalStatus: SellerApprovalStatus;
+  rejectionReason: string | null;
+  reviewedDate: string | null;
+}
+
+export interface BusinessRegistrationFieldOptions {
+  businessTypes: Array<{ label: string; count?: number }>;
+  businessCategories: Array<{ label: string; count?: number }>;
+  bankNames: Array<{ label: string; count?: number }>;
+  yearsOfEstablishment: Array<{ label: string; count?: number }>;
+}
+
+export interface SellerBusinessRegistrationState {
+  seller: {
+    id?: number | null;
+    userName: string;
+    email: string;
+    mobile: string;
+    registrationDate?: string;
+    activeStatus: string;
+    hasProfilePhoto?: boolean;
+    profilePhotoUrl?: string | null;
+    profilePhotoUpdatedAt?: string | null;
+  };
+  photoTableSupported?: boolean;
+  hasProfilePhoto?: boolean;
+  profilePhotoUrl?: string | null;
+  profilePhotoUpdatedAt?: string | null;
+  tableSupported: boolean;
+  hasApprovalColumns: boolean;
+  approvalStatus: SellerApprovalStatus;
+  rejectionReason: string | null;
+  reviewedDate: string | null;
+  businessRegistration: BusinessRegistrationRecord | null;
+}
+
+export interface BusinessRegistrationSubmitPayload {
+  businessName: string;
+  businessRegistrationAddress: string;
+  officeAddress: string;
+  businessType: string;
+  businessRegistrationNumber: string;
+  gstin?: string | null;
+  businessPAN: string;
+  yearOfEstablishment: string;
+  businessCategory: string;
+  accountHolderName: string;
+  bankName: string;
+  accountNumber: string;
+  ifscCode: string;
+  branchName: string;
+}
+
 export interface SellerProfileResponse {
   id: number;
   userName: string;
@@ -211,7 +296,28 @@ export interface SellerProfileResponse {
   registrationDate: string;
   activeStatus: string;
   extendedProfileSupported: boolean;
+  approvalStatus?: SellerApprovalStatus;
+  rejectionReason?: string | null;
+  reviewedDate?: string | null;
+  businessRegistration?: BusinessRegistrationRecord | null;
+  photoTableSupported?: boolean;
+  hasProfilePhoto?: boolean;
+  profilePhotoUrl?: string | null;
+  profilePhotoUpdatedAt?: string | null;
+  profilePhotoFileName?: string | null;
+  profilePhotoContentType?: string | null;
   missingTablesNote: string;
+}
+
+export interface SellerProfilePhotoResponse {
+  sellerId: number;
+  photoTableSupported: boolean;
+  hasProfilePhoto: boolean;
+  profilePhotoUrl: string | null;
+  profilePhotoUpdatedAt: string | null;
+  profilePhotoFileName?: string | null;
+  profilePhotoContentType?: string | null;
+  removed?: boolean;
 }
 
 export interface SellerDashboardResponse {
@@ -260,6 +366,15 @@ export interface SellerSizeFlagMap {
   XXXXL: string;
 }
 
+export type ProductApprovalStatus = 'Pending' | 'Approved' | 'Rejected' | 'Suspended' | string;
+
+export interface SellerProductApprovalSummary {
+  pending: number;
+  approved: number;
+  rejected: number;
+  suspended: number;
+}
+
 export interface SellerProductSummary {
   segment?: CatalogSegment;
   categoryId: string;
@@ -282,6 +397,13 @@ export interface SellerProductSummary {
   createdDate?: string;
   description?: string;
   isActive?: string;
+  approvalStatus?: ProductApprovalStatus;
+  submissionType?: string;
+  rejectionReason?: string | null;
+  submittedDate?: string | null;
+  reviewedBy?: string | null;
+  reviewedDate?: string | null;
+  approvalTableSupported?: boolean;
   gender?: string;
   fitType?: string;
   pantLength?: string;

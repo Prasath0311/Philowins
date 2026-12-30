@@ -10,34 +10,45 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { sellerApi } from '../../api/endpoints';
+import { SellerAvatar } from '../../components/seller/SellerAvatar';
 import { SellerPortalShell, type SellerRouteKey } from '../../components/seller/SellerPortalShell';
 import { useAuth } from '../../context/AuthContext';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { COLORS, RADIUS, SPACING } from '../../theme/tokens';
 import type { SellerProfileResponse } from '../../types/api.types';
+import { StatusChip, useToast } from '../../ui';
 import { showAlert } from '../../utils/alert';
+import { pickAndUploadSellerPhoto } from '../../utils/sellerPhotoUpload';
+import {
+  approvalStatusTone,
+  formatBusinessDate,
+  maskAccountNumber,
+} from '../../utils/sellerBusinessFormat';
 
 interface ProfileFieldProps {
   label: string;
-  value?: string;
+  value?: string | null;
   multiline?: boolean;
   emptyText?: string;
+  trailing?: React.ReactNode;
 }
 
 const ProfileField: React.FC<ProfileFieldProps> = ({
   label,
   value,
   multiline = false,
-  emptyText = 'Not available in restored DB',
+  emptyText = 'Not provided',
+  trailing,
 }) => {
   const hasValue = Boolean(value && value.trim().length > 0);
   return (
     <View style={styles.fieldWrap}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <View style={[styles.readBox, multiline && styles.readBoxMultiline]}>
-        <Text style={[styles.readValue, !hasValue && styles.readEmpty]}>
+      <View style={[styles.readBox, multiline && styles.readBoxMultiline, Boolean(trailing) && styles.readBoxRow]}>
+        <Text style={[styles.readValue, !hasValue && styles.readEmpty, { flex: 1 }]}>
           {hasValue ? value : emptyText}
         </Text>
+        {trailing}
       </View>
     </View>
   );
@@ -46,13 +57,17 @@ const ProfileField: React.FC<ProfileFieldProps> = ({
 export const SellerAccountScreen: React.FC<{
   onNavigateRoute?: (route: SellerRouteKey) => void;
 }> = ({ onNavigateRoute }) => {
-  const { user, signOut } = useAuth();
+  const { user, businessRegistration, approvalStatus, refreshBusinessStatus, updateUserPhoto, signOut } =
+    useAuth();
   const { width } = useResponsiveLayout();
   const isWide = width >= 880;
+  const toast = useToast();
 
   const [profile, setProfile] = useState<SellerProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [showFullAccount, setShowFullAccount] = useState(false);
 
   const loadProfile = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -60,28 +75,118 @@ export const SellerAccountScreen: React.FC<{
     try {
       const data = await sellerApi.getProfile();
       setProfile(data);
+      await updateUserPhoto({
+        hasProfilePhoto: Boolean(data.hasProfilePhoto),
+        profilePhotoUrl: data.profilePhotoUrl ?? null,
+        profilePhotoUpdatedAt: data.profilePhotoUpdatedAt ?? null,
+      });
+      if (isRefresh) {
+        await refreshBusinessStatus();
+      }
     } catch {
       // Fall back cleanly to authenticated JWT user fields if request fails
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [refreshBusinessStatus, updateUserPhoto]);
 
   useEffect(() => {
     void loadProfile(false);
   }, [loadProfile]);
 
+  const biz = profile?.businessRegistration ?? businessRegistration;
+  const currentApprovalStatus =
+    profile?.approvalStatus || biz?.approvalStatus || approvalStatus || 'NOT_SUBMITTED';
   const displayName = profile?.userName || user?.userName || 'Seller';
-  const displayEmail = profile?.email || user?.email || '';
+  const displayEmail = biz?.sellerEmail || profile?.email || user?.email || '';
   const displayMobile = profile?.mobile || user?.mobile || '';
-  const regDate = profile?.registrationDate || '';
-  const initials = displayName.trim().slice(0, 2).toUpperCase() || 'S';
+  const regDate = biz?.createdDate
+    ? formatBusinessDate(biz.createdDate)
+    : profile?.registrationDate || '';
+  const photoUrl = profile?.profilePhotoUrl ?? user?.profilePhotoUrl ?? null;
+  const hasProfilePhoto = Boolean((profile?.hasProfilePhoto ?? user?.hasProfilePhoto ?? photoUrl) && photoUrl);
 
-  const handleUnavailablePhotoBanner = (title: string) => {
+  const handleUploadSellerPhoto = async () => {
+    if (photoBusy) return;
+    setPhotoBusy(true);
+    try {
+      const uploaded = await pickAndUploadSellerPhoto();
+      if (!uploaded) return;
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              hasProfilePhoto: uploaded.hasProfilePhoto,
+              profilePhotoUrl: uploaded.profilePhotoUrl,
+              profilePhotoUpdatedAt: uploaded.profilePhotoUpdatedAt,
+              profilePhotoFileName: uploaded.profilePhotoFileName,
+              profilePhotoContentType: uploaded.profilePhotoContentType,
+            }
+          : prev
+      );
+      await updateUserPhoto({
+        hasProfilePhoto: uploaded.hasProfilePhoto,
+        profilePhotoUrl: uploaded.profilePhotoUrl,
+        profilePhotoUpdatedAt: uploaded.profilePhotoUpdatedAt,
+      });
+      toast.success('Seller profile photo updated!');
+    } catch (err) {
+      showAlert('Photo Upload Failed', (err as Error).message || 'Could not upload profile photo.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleRemoveSellerPhoto = () => {
+    if (photoBusy || !hasProfilePhoto) return;
     showAlert(
-      title,
-      'Seller profile photo, shop banner, Business Information, and Bank Account tables do not exist in the 4 restored SQL Server databases. Request database approval before adding schema.'
+      'Remove Profile Photo?',
+      'This deletes your uploaded profile photo so only your initials are shown.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove Photo',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setPhotoBusy(true);
+              try {
+                const res = await sellerApi.removeProfilePhoto();
+                setProfile((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        hasProfilePhoto: res.hasProfilePhoto,
+                        profilePhotoUrl: res.profilePhotoUrl,
+                        profilePhotoUpdatedAt: res.profilePhotoUpdatedAt,
+                        profilePhotoFileName: null,
+                        profilePhotoContentType: null,
+                      }
+                    : prev
+                );
+                await updateUserPhoto({
+                  hasProfilePhoto: false,
+                  profilePhotoUrl: null,
+                  profilePhotoUpdatedAt: null,
+                });
+                toast.success('Profile photo removed.');
+              } catch (err) {
+                showAlert('Remove Failed', (err as Error).message || 'Could not remove photo.');
+              } finally {
+                setPhotoBusy(false);
+              }
+            })();
+          },
+        },
+      ]
+    );
+  };
+
+  const handleUnavailableBanner = () => {
+    showAlert(
+      'Shop Banner Not Supported Yet',
+      'Shop Banner upload is not part of the existing database schema. You can upload your Seller Profile Photo below using dbo.SellerProfilePhotos.'
     );
   };
 
@@ -100,7 +205,7 @@ export const SellerAccountScreen: React.FC<{
         {/* Top Banner Upload Card matching screenshot 1 */}
         <View style={styles.bannerCard}>
           <TouchableOpacity
-            onPress={() => handleUnavailablePhotoBanner('Shop Banner')}
+            onPress={handleUnavailableBanner}
             style={styles.addBannerTile}
             activeOpacity={0.8}
           >
@@ -108,9 +213,11 @@ export const SellerAccountScreen: React.FC<{
             <Text style={styles.addBannerText}>Add</Text>
           </TouchableOpacity>
           <View style={styles.bannerHintCol}>
-            <Text style={styles.bannerTitle}>Storefront Cover & Seller Profile</Text>
+            <Text style={styles.bannerTitle}>
+              {biz?.businessName || 'Storefront & Seller Business Profile'}
+            </Text>
             <Text style={styles.bannerSub}>
-              Account fields load live from AccountforSeller without modifying SQL Server.
+              Connected live to AccountforSeller and BusinessRegistrationDetails.
             </Text>
           </View>
         </View>
@@ -126,23 +233,72 @@ export const SellerAccountScreen: React.FC<{
           {/* Left Identity Card matching screenshot 1 */}
           <View style={[styles.leftProfileCard, isWide && styles.leftCardWide]}>
             <View style={styles.avatarWrap}>
-              <View style={styles.avatarCircle}>
-                <Text style={styles.avatarInitials}>{initials}</Text>
-              </View>
               <TouchableOpacity
-                onPress={() => handleUnavailablePhotoBanner('Seller Photo')}
+                onPress={() => void handleUploadSellerPhoto()}
+                disabled={photoBusy}
+                activeOpacity={0.85}
+                style={styles.avatarTapArea}
+              >
+                <SellerAvatar
+                  uri={photoUrl}
+                  name={displayName}
+                  size={112}
+                  fontSize={34}
+                  borderColor="#E2E8F0"
+                  borderWidth={3}
+                />
+                {photoBusy ? (
+                  <View style={styles.avatarBusyOverlay}>
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => void handleUploadSellerPhoto()}
+                disabled={photoBusy}
                 style={styles.avatarEditBadge}
                 activeOpacity={0.85}
+                accessibilityLabel="Upload seller photo"
               >
-                <Ionicons name="pencil" size={14} color="#334155" />
+                <Ionicons name="camera" size={15} color="#1D4ED8" />
               </TouchableOpacity>
+            </View>
+
+            <View style={styles.photoActionRow}>
+              <TouchableOpacity
+                onPress={() => void handleUploadSellerPhoto()}
+                disabled={photoBusy}
+                style={styles.photoActionBtn}
+              >
+                <Ionicons name="cloud-upload-outline" size={14} color="#1D4ED8" />
+                <Text style={styles.photoActionTxt}>
+                  {hasProfilePhoto ? 'Change Photo' : 'Upload Photo'}
+                </Text>
+              </TouchableOpacity>
+              {hasProfilePhoto ? (
+                <TouchableOpacity
+                  onPress={handleRemoveSellerPhoto}
+                  disabled={photoBusy}
+                  style={[styles.photoActionBtn, styles.photoRemoveBtn]}
+                >
+                  <Ionicons name="trash-outline" size={14} color={COLORS.dangerRed} />
+                  <Text style={[styles.photoActionTxt, { color: COLORS.dangerRed }]}>Remove</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
 
             <Text style={styles.profileName}>{displayName}</Text>
 
             {profile?.activeStatus ? (
-              <View style={styles.activeBadge}>
-                <Text style={styles.activeBadgeTxt}>{profile.activeStatus}</Text>
+              <View style={styles.badgeGroup}>
+                <View style={styles.activeBadge}>
+                  <Text style={styles.activeBadgeTxt}>{profile.activeStatus}</Text>
+                </View>
+                <StatusChip
+                  compact
+                  label={`Business: ${currentApprovalStatus}`}
+                  tone={approvalStatusTone(currentApprovalStatus)}
+                />
               </View>
             ) : null}
 
@@ -172,23 +328,43 @@ export const SellerAccountScreen: React.FC<{
             </TouchableOpacity>
           </View>
 
-          {/* Right Business Information & Bank Account Information Card matching screenshots 1-3 */}
+          {/* Right Business Information & Bank Account Information Card matching DB BusinessRegistrationDetails */}
           <View style={[styles.rightInfoCard, isWide && styles.rightCardWide]}>
-            <Text style={styles.sectionHeading}>Business Information</Text>
+            <View style={styles.sectionHeadRow}>
+              <Text style={styles.sectionHeading}>Business Information</Text>
+              {biz?.businessRegistrationId ? (
+                <Text style={styles.regIdTag}>Reg #{biz.businessRegistrationId}</Text>
+              ) : null}
+            </View>
             <View style={styles.sectionLine} />
 
             <View style={styles.gridTwo}>
               <ProfileField label="SELLER EMAIL" value={displayEmail} />
-              <ProfileField label="BUSINESS NAME" value="" />
-              <ProfileField label="BUSINESS TYPE" value="" />
-              <ProfileField label="BUSINESS REGISTRATION ADDRESS" value="" multiline />
-              <ProfileField label="OFFICE ADDRESS" value="" multiline />
-              <ProfileField label="BUSINESS REGISTRATION NUMBER" value="" />
-              <ProfileField label="GSTIN" value="" />
-              <ProfileField label="BUSINESS PAN" value="" />
-              <ProfileField label="YEAR OF ESTABLISHMENT" value="" />
-              <ProfileField label="BUSINESS CATEGORY" value="" />
+              <ProfileField label="BUSINESS NAME" value={biz?.businessName} />
+              <ProfileField label="BUSINESS TYPE" value={biz?.businessType} />
+              <ProfileField
+                label="BUSINESS REGISTRATION ADDRESS"
+                value={biz?.businessRegistrationAddress}
+                multiline
+              />
+              <ProfileField label="OFFICE ADDRESS" value={biz?.officeAddress} multiline />
+              <ProfileField
+                label="BUSINESS REGISTRATION NUMBER"
+                value={biz?.businessRegistrationNumber}
+              />
+              <ProfileField label="GSTIN" value={biz?.gstin} emptyText="None / GST Exempt" />
+              <ProfileField label="BUSINESS PAN" value={biz?.businessPAN} />
+              <ProfileField label="YEAR OF ESTABLISHMENT" value={biz?.yearOfEstablishment} />
+              <ProfileField label="BUSINESS CATEGORY" value={biz?.businessCategory} />
               <ProfileField label="REGISTRATION DATE" value={regDate} />
+              <ProfileField
+                label="APPROVAL STATUS"
+                value={
+                  biz?.reviewedDate
+                    ? `${currentApprovalStatus} (${formatBusinessDate(biz.reviewedDate)})`
+                    : currentApprovalStatus
+                }
+              />
             </View>
 
             <Text style={[styles.sectionHeading, { marginTop: 22 }]}>
@@ -197,20 +373,39 @@ export const SellerAccountScreen: React.FC<{
             <View style={styles.sectionLine} />
 
             <View style={styles.gridTwo}>
-              <ProfileField label="ACCOUNT HOLDER NAME" value="" />
-              <ProfileField label="BANK NAME" value="" />
-              <ProfileField label="ACCOUNT NUMBER" value="" />
-              <ProfileField label="IFSC CODE" value="" />
-              <ProfileField label="BRANCH NAME" value="" />
+              <ProfileField label="ACCOUNT HOLDER NAME" value={biz?.accountHolderName} />
+              <ProfileField label="BANK NAME" value={biz?.bankName} />
+              <ProfileField
+                label="ACCOUNT NUMBER"
+                value={
+                  biz?.accountNumber
+                    ? showFullAccount
+                      ? biz.accountNumber
+                      : maskAccountNumber(biz.accountNumber)
+                    : ''
+                }
+                trailing={
+                  biz?.accountNumber ? (
+                    <TouchableOpacity onPress={() => setShowFullAccount((v) => !v)}>
+                      <Ionicons
+                        name={showFullAccount ? 'eye-off-outline' : 'eye-outline'}
+                        size={17}
+                        color="#1D4ED8"
+                      />
+                    </TouchableOpacity>
+                  ) : null
+                }
+              />
+              <ProfileField label="IFSC CODE" value={biz?.ifscCode} />
+              <ProfileField label="BRANCH NAME" value={biz?.branchName} />
             </View>
 
-            <View style={styles.schemaNotice}>
-              <Ionicons name="information-circle-outline" size={18} color="#1D4ED8" />
-              <Text style={styles.schemaNoticeText}>
-                {profile?.missingTablesNote ||
-                  'Business and Bank account tables are not present in the 4 restored SQL Server databases. Only real fields stored in AccountforSeller are populated.'}
-              </Text>
-            </View>
+            {profile && !profile.extendedProfileSupported && profile.missingTablesNote ? (
+              <View style={styles.schemaNotice}>
+                <Ionicons name="information-circle-outline" size={18} color="#1D4ED8" />
+                <Text style={styles.schemaNoticeText}>{profile.missingTablesNote}</Text>
+              </View>
+            ) : null}
           </View>
         </View>
       </ScrollView>
@@ -286,17 +481,49 @@ const styles = StyleSheet.create({
     position: 'relative',
     marginTop: 6,
   },
-  avatarCircle: {
-    width: 112,
-    height: 112,
+  avatarTapArea: {
+    position: 'relative',
     borderRadius: 56,
-    backgroundColor: '#0F172A',
+    overflow: 'hidden',
+  },
+  avatarBusyOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: '#E2E8F0',
   },
-  avatarInitials: { fontSize: 34, fontWeight: '900', color: COLORS.brandYellow },
+  photoActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 4,
+    flexWrap: 'wrap',
+  },
+  photoActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    backgroundColor: '#EFF6FF',
+  },
+  photoRemoveBtn: {
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  photoActionTxt: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#1D4ED8',
+  },
   avatarEditBadge: {
     position: 'absolute',
     right: -4,
@@ -316,6 +543,27 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   profileName: { fontSize: 19, fontWeight: '800', color: '#0F172A', marginTop: 4 },
+  badgeGroup: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6 },
+  sectionHeadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  regIdTag: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.sm,
+  },
+  readBoxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   activeBadge: {
     paddingHorizontal: 10,
     paddingVertical: 3,
